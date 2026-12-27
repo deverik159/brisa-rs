@@ -5,6 +5,7 @@ edition = "2024"
 rust-version = "1.95"
 description = "A calm, private cleaner and app launcher for Windows"
 license = "GPL-3.0-or-later"
+repository = "https://github.com/deverik159/brisa-rs"
 publish = false
 
 [features]

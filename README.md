@@ -24,7 +24,9 @@ The rules are all in [`src/clean.rs`](src/clean.rs), with their tests.
 
 ## Install
 
-Download `brisa.exe` from the latest release and open it. Brisa is not signed, so Windows may show "Windows protected your PC". Check the file first:
+**There is no download yet.** Until the first release, [build it yourself](#build).
+
+Once there is one, download `brisa.exe` from the latest release and open it. Brisa is not signed, so Windows may show "Windows protected your PC". Check the file first:
 
 ```powershell
 Get-FileHash .\brisa.exe -Algorithm SHA256
@@ -50,4 +52,4 @@ Rust 1.95 or later. The Windows SDK is only needed by Rust's MSVC toolchain; the
 
 ---
 
-**Español.** Brisa es un limpiador y lanzador de programas para Windows, privado y sin anuncios, hecho en Rust. La interfaz está en español e inglés. Lo que limpia se borra de forma permanente, siempre después de que lo confirmes. [La versión original, en C#](https://github.com/deverik159/brisa), tiene más funciones.
+**Español.** Brisa es un limpiador y lanzador de programas para Windows, privado y sin anuncios, hecho en Rust. La interfaz está en español e inglés. Lo que limpia se borra de forma permanente, siempre después de que lo confirmes. Todavía no hay descarga. [La versión original, en C#](https://github.com/deverik159/brisa), ya se puede descargar y tiene más funciones.
