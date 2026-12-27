@@ -1,17 +1,26 @@
 //! Une la interfaz con las funciones. El trabajo lento va en hilos aparte y vuelve por el bucle de eventos.
 
 use crate::{
-    Drive, MainWindow, Rule, Section, T, Theme, Tile,
+    Drive, MainWindow, Question, Rule, Section, T, Theme, Tile,
     clean::{self, Category, Outcome},
     launch::{self, App, Kind},
     sys,
     text::{Lang, fold},
 };
-use slint::{ComponentHandle, Image, ModelRc, SharedString, VecModel, Weak};
-use std::{cell::RefCell, collections::HashSet, fs, path::PathBuf, rc::Rc, thread};
+use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, VecModel, Weak};
+use std::{cell::RefCell, collections::HashSet, fs, path::PathBuf, rc::Rc, sync::{Arc, atomic::{AtomicBool, Ordering}}, thread};
 
 const FILES: ((&str, &str), (&str, &str)) = (("archivo", "file"), ("archivos", "files"));
 const APPS: ((&str, &str), (&str, &str)) = (("programa", "app"), ("programas", "apps"));
+
+/// Lo que se hará si la persona dice que sí.
+enum Ask {
+    Clean,
+    Uninstall(Box<crate::programs::Program>),
+    /// Mientras se espera a un desinstalador; decir que no deja de esperar.
+    Waiting(Arc<AtomicBool>),
+    Nothing,
+}
 
 struct State {
     ui: Weak<MainWindow>,
@@ -25,6 +34,9 @@ struct State {
     rules: Vec<Category>,
     scanned: bool,
     note: Option<String>,
+    pending: Option<Ask>,
+    uninstaller: uninstall::Uninstaller,
+    opened_programs: bool,
 }
 
 type Shared = Rc<RefCell<State>>;
@@ -32,6 +44,33 @@ type Shared = Rc<RefCell<State>>;
 fn model<M: Clone + 'static>(v: Vec<M>) -> ModelRc<M> {
     ModelRc::new(VecModel::from(v))
 }
+
+/// Cambia solo las filas distintas, para no perder el foco del teclado ni el desplazamiento. `false` si aún no hay lista.
+fn update<M: Clone + PartialEq + 'static>(old: &ModelRc<M>, new: &[M]) -> bool {
+    let Some(v) = old.as_any().downcast_ref::<VecModel<M>>() else { return false };
+    while v.row_count() > new.len() {
+        v.remove(v.row_count() - 1);
+    }
+    for (i, row) in new.iter().enumerate() {
+        match v.row_data(i) {
+            Some(r) if r == *row => {}
+            Some(_) => v.set_row_data(i, row.clone()),
+            None => v.push(row.clone()),
+        }
+    }
+    true
+}
+
+macro_rules! put {
+    ($ui:expr, $get:ident, $set:ident, $rows:expr) => {{
+        let rows: Vec<_> = $rows;
+        if !update(&$ui.$get(), &rows) {
+            $ui.$set(model(rows));
+        }
+    }};
+}
+
+mod uninstall;
 
 impl State {
     fn ui(&self) -> MainWindow {
@@ -44,6 +83,19 @@ impl State {
     }
     fn lines(&self, file: &str) -> Vec<String> {
         fs::read_to_string(self.home.join(file)).map(|s| s.lines().map(str::to_string).collect()).unwrap_or_default()
+    }
+
+    fn ask(&mut self, q: Question, items: Vec<SharedString>, then: Ask) {
+        let ui = self.ui();
+        self.pending = Some(then);
+        ui.set_question(q);
+        ui.set_question_items(model(items));
+        ui.set_asking(true);
+    }
+    /// Cuenta algo que solo hay que leer.
+    fn tell(&mut self, title: String, text: String, items: Vec<SharedString>) {
+        let ok = self.lang.pick("Entendido", "Got it").into();
+        self.ask(Question { title: title.into(), text: text.into(), ok, ..Default::default() }, items, Ask::Nothing);
     }
 
     // ---------- Lanzador ----------
@@ -173,7 +225,7 @@ impl State {
                 blocked: c.blocked,
             }
         });
-        ui.set_rules(model(rows.collect()));
+        put!(ui, get_rules, set_rules, rows.collect());
         let ready = self.ready();
         ui.set_can_clean(!ready.is_empty());
         if self.scanned {
@@ -216,6 +268,8 @@ impl State {
         self.show_drives();
         self.show_launcher();
         self.show_rules();
+        self.show_programs();
+        self.show_left();
         paint_frame(&ui);
     }
 
@@ -264,7 +318,7 @@ fn load_apps(state: &Shared) {
                 s.show_launcher();
             }));
         };
-        launch::load_icons(ids.clone(), |i, icon| {
+        launch::load_icons(ids.iter().map(|i| launch::shell_name(i)).collect(), |i, icon| {
             batch.push((ids[i].clone(), icon));
             if batch.len() == 40 {
                 send(std::mem::take(&mut batch));
@@ -334,16 +388,21 @@ fn scan(state: &Shared) {
 }
 
 fn ask_clean(state: &Shared) {
-    let s = state.borrow();
-    let (ui, l, ready) = (s.ui(), s.lang, s.ready());
+    let mut s = state.borrow_mut();
+    let (l, ready) = (s.lang, s.ready());
     let sizes: Vec<u64> = ready.iter().map(|&i| s.rules[i].found.map_or(0, |t| t.bytes)).collect();
     let mut items: Vec<SharedString> = ready.iter().zip(&sizes).take(7).map(|(&i, b)| format!("{} — {}", l.of(s.rules[i].title), l.size(*b)).into()).collect();
     if ready.len() > 7 {
         items.push(format!("{} {}", l.pick("y otros", "and"), if l == Lang::Es { (ready.len() - 7).to_string() } else { format!("{} more", ready.len() - 7) }).into());
     }
-    ui.set_confirm_total(l.size(sizes.iter().sum()).into());
-    ui.set_confirm_items(model(items));
-    ui.set_confirming(true);
+    let q = Question {
+        title: format!("{}{}?", l.pick("¿Borrar ", "Delete "), l.size(sizes.iter().sum())).into(),
+        warning: l.pick("Se borra de forma permanente, sin pasar por la papelera.", "It is deleted for good, without going to the Recycle Bin.").into(),
+        ok: l.pick("Borrar", "Delete").into(),
+        cancel: l.pick("Cancelar", "Cancel").into(),
+        ..Default::default()
+    };
+    s.ask(q, items, Ask::Clean);
 }
 
 fn clean(state: &Shared) {
@@ -416,6 +475,7 @@ pub fn build(home: PathBuf) -> Result<MainWindow, slint::PlatformError> {
     let mut s = State {
         ui: ui.as_weak(), home, lang: if sys::speaks_spanish() { Lang::Es } else { Lang::En }, dark: true,
         apps: Vec::new(), icons: Vec::new(), loaded: false, loading: false, rules: clean::catalogue(), scanned: false, note: None,
+        pending: None, uninstaller: Default::default(), opened_programs: false,
     };
     for line in s.lines("settings.txt") {
         match line.trim() {
@@ -449,6 +509,10 @@ pub fn build(home: PathBuf) -> Result<MainWindow, slint::PlatformError> {
         if page == 2 && !s.borrow().scanned {
             scan(&s);
         }
+        if page == 3 && !s.borrow().opened_programs {
+            s.borrow_mut().opened_programs = true;
+            uninstall::load(&s);
+        }
     });
     on!(on_open, |s, id| { let i = s.borrow().position(&id); if let Some(i) = i { s.borrow_mut().open(i) } });
     on!(on_open_first, |s| {
@@ -480,7 +544,26 @@ pub fn build(home: PathBuf) -> Result<MainWindow, slint::PlatformError> {
     on!(on_scan, |s| scan(&s));
     on!(on_toggle, |s, i| { let mut s = s.borrow_mut(); if let Some(c) = s.rules.get_mut(i as usize) { c.on = !c.on; s.show_rules(); } });
     on!(on_ask_clean, |s| ask_clean(&s));
-    on!(on_clean, |s| clean(&s));
+    on!(on_answer, |s, yes| {
+        s.borrow().ui().set_asking(false);
+        let pending = s.borrow_mut().pending.take();
+        match pending {
+            Some(Ask::Clean) if yes => clean(&s),
+            Some(Ask::Uninstall(p)) if yes => uninstall::uninstall(&s, *p),
+            Some(Ask::Waiting(stop)) => stop.store(true, Ordering::Relaxed),
+            _ => {}
+        }
+    });
+    on!(on_uninstall, |s, id| uninstall::ask(&s, &id));
+    on!(on_programs_searched, |s| s.borrow().show_programs());
+    on!(on_programs_filtered, |s, k| { let s = s.borrow(); s.ui().set_programs_filter(k); s.show_programs() });
+    on!(on_reload_programs, |s| uninstall::load(&s));
+    on!(on_switch_order, |s| { let s = s.borrow(); let ui = s.ui(); ui.set_by_size(!ui.get_by_size()); s.show_programs() });
+    on!(on_left_toggle, |s, path| uninstall::toggle(&s, &path));
+    on!(on_left_unfold, |s, path| uninstall::unfold(&s, &path));
+    on!(on_left_reveal, |_s, path| { let _ = crate::leftovers::reveal(&path); });
+    on!(on_left_recycle, |s| uninstall::recycle(&s));
+    on!(on_left_close, |s| uninstall::close(&s));
     on!(on_switch_theme, |s| { let mut s = s.borrow_mut(); s.dark = !s.dark; s.show_all(); s.save_settings() });
     on!(on_switch_language, |s| {
         let mut s = s.borrow_mut();

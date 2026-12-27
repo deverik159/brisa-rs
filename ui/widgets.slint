@@ -96,7 +96,7 @@ export component Title inherits VerticalLayout {
     in property <string> note;
     spacing: 4px;
     alignment: start;
-    Text { text: root.text; font-size: 27px; font-weight: 650; color: Theme.text; accessible-role: AccessibleRole.text; }
+    Text { text: root.text; font-size: 27px; font-weight: 650; color: Theme.text; overflow: elide; accessible-role: AccessibleRole.text; }
     Text { text: root.note; color: Theme.muted; wrap: word-wrap; }
 }
 
@@ -131,6 +131,44 @@ export component Scroll inherits Rectangle {
             }
         }
     }
+}
+
+export component SearchBox inherits Rectangle {
+    in property <string> hint;
+    in property <string> label;
+    in property <bool> enabled: true;
+    in-out property <string> text <=> input.text;
+    callback edited;
+    callback accepted;
+    public function take-focus() { input.focus(); }
+    height: 40px;
+    border-radius: 10px;
+    background: Theme.card;
+    border-width: input.has-focus ? 1.5px : 1px;
+    border-color: input.has-focus ? Theme.copper : Theme.line;
+    Glyph { x: 14px; text: "\u{e721}"; color: Theme.muted; font-size: 14px; }
+    if input.text == "": Text { x: 42px; text: root.hint; color: Theme.muted; vertical-alignment: center; }
+    input := TextInput {
+        x: 42px; width: parent.width - 56px; height: 100%;
+        enabled: root.enabled;
+        single-line: true; color: Theme.text; vertical-alignment: center;
+        selection-background-color: Theme.copper; selection-foreground-color: Theme.on-copper;
+        accessible-role: text-input;
+        accessible-label: root.label;
+        edited => { root.edited(); }
+        accepted => { root.accepted(); }
+    }
+}
+
+// Casilla: 0 vacía, 1 marcada, 2 solo una parte de lo que contiene.
+export component Box inherits Rectangle {
+    in property <int> state;
+    width: 21px; height: 21px; border-radius: 6px;
+    background: state == 1 ? Theme.copper : transparent;
+    border-width: state == 1 ? 0px : 1.5px;
+    border-color: state == 2 ? Theme.copper : Theme.muted;
+    if root.state == 1: Glyph { text: "\u{e73e}"; color: Theme.on-copper; font-size: 12px; }
+    if root.state == 2: Rectangle { width: 9px; height: 9px; border-radius: 2.5px; background: Theme.copper; }
 }
 
 export component Filter inherits Rectangle {

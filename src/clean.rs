@@ -70,7 +70,7 @@ pub fn is_safe_root(path: &Path) -> bool {
     !folders.personal.iter().any(|f| p.starts_with(&parts(f)))
 }
 
-fn is_link(m: &Metadata) -> bool {
+pub fn is_link(m: &Metadata) -> bool {
     m.file_attributes() & REPARSE_POINT != 0
 }
 

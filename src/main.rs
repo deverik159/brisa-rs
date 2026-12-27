@@ -3,6 +3,8 @@
 mod app;
 mod clean;
 mod launch;
+mod leftovers;
+mod programs;
 #[cfg(feature = "shots")]
 mod shots;
 mod sys;
@@ -11,6 +13,14 @@ mod text;
 slint::include_modules!();
 
 fn main() -> Result<(), slint::PlatformError> {
+    // Brisa se llama a sí misma, con permiso de administrador, para mandar restos a la papelera.
+    let args: Vec<String> = std::env::args().collect();
+    if let [_, flag, list] = args.as_slice()
+        && flag == leftovers::HELPER
+    {
+        leftovers::helper(list);
+        return Ok(());
+    }
     #[cfg(feature = "shots")]
     return if std::env::args().nth(1).as_deref() == Some("icon") { shots::icon(); Ok(()) } else { shots::run() };
     #[cfg(not(feature = "shots"))]

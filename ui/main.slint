@@ -1,5 +1,5 @@
 import { Theme, T } from "theme.slint";
-import { Button, Card, Filter, Glyph, Press, Scroll, Tank, Title } from "widgets.slint";
+import { Box, Button, Card, Filter, Glyph, Press, Scroll, SearchBox, Tank, Title } from "widgets.slint";
 import { Palette } from "std-widgets.slint";
 export { Theme, T }
 
@@ -7,6 +7,10 @@ export struct Tile { id: string, name: string, initial: string, icon: image, has
 export struct Section { title: string, tiles: [Tile] }
 export struct Rule { index: int, group: string, title: string, about: string, status: string, detail: string, share: float, on: bool, allowed: bool, blocked: bool }
 export struct Drive { name: string, free: string, total: string, level: float }
+// kind: 0 archivo, 1 carpeta, 2 aviso. check: 0 no, 1 sí, 2 en parte.
+export struct Left { path: string, name: string, reason: string, size: string, depth: int, kind: int, check: int, can-open: bool, open: bool, warn: bool }
+export struct Program { id: string, name: string, about: string, size: string, initial: string, icon: image, has-icon: bool, share: float, orphan: bool }
+export struct Question { title: string, text: string, warning: string, ok: string, cancel: string }
 
 component Nav inherits Rectangle {
     in property <string> text;
@@ -128,12 +132,7 @@ component RuleView inherits Card {
         padding-left: 18px; padding-right: 20px; spacing: 15px;
         VerticalLayout {
             alignment: center;
-            Rectangle {
-                width: 21px; height: 21px; border-radius: 6px;
-                background: root.rule.on ? Theme.copper : transparent;
-                border-width: root.rule.on ? 0px : 1.5px; border-color: Theme.muted;
-                if root.rule.on: Glyph { text: "\u{e73e}"; color: Theme.on-copper; font-size: 12px; }
-            }
+            Box { state: root.rule.on ? 1 : 0; }
         }
         VerticalLayout {
             alignment: center; horizontal-stretch: 1; spacing: 2px;
@@ -157,6 +156,101 @@ component RuleView inherits Card {
     }
 }
 
+component ProgramView inherits Card {
+    in property <Program> program;
+    in property <bool> enabled;
+    callback remove;
+    height: 62px;
+    border-color: touch.has-hover ? Theme.copper : Theme.line;
+    animate border-color { duration: Theme.quick; }
+    touch := TouchArea { }
+    Rectangle {
+        x: 18px; y: parent.height - 4px; height: 2px; border-radius: 1px;
+        width: (parent.width - 36px) * root.program.share;
+        background: Theme.patina;
+    }
+    HorizontalLayout {
+        padding-left: 18px; padding-right: 12px; spacing: 15px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 34px; height: 34px; border-radius: 9px;
+                background: root.program.has-icon ? transparent : Theme.line;
+                if root.program.has-icon: Image { source: root.program.icon; width: 100%; height: 100%; }
+                if !root.program.has-icon: Text { text: root.program.initial; color: Theme.text; font-weight: 600; font-size: 16px; }
+            }
+        }
+        VerticalLayout {
+            alignment: center; horizontal-stretch: 1; spacing: 2px;
+            Text { text: root.program.name; color: Theme.text; font-weight: 600; overflow: elide; }
+            if root.program.about != "": Text { text: root.program.about; color: root.program.orphan ? Theme.warn : Theme.muted; font-size: 12.5px; overflow: elide; }
+        }
+        Text { text: root.program.size; color: Theme.text; font-weight: 600; vertical-alignment: center; horizontal-alignment: right; min-width: 70px; }
+        VerticalLayout {
+            alignment: center;
+            button := Button {
+                height: 36px; min-width: 116px;
+                enabled: root.enabled;
+                text: root.program.orphan ? T.t("Buscar restos", "Find leftovers") : T.t("Desinstalar", "Uninstall");
+                label: self.text + ": " + root.program.name + ". " + root.program.about + ". " + root.program.size;
+                clicked => { root.remove(); }
+            }
+        }
+    }
+}
+
+component LeftView inherits Rectangle {
+    in property <Left> item;
+    in property <bool> enabled;
+    callback toggle;
+    callback unfold;
+    callback reveal;
+    property <bool> top: item.depth == 0;
+    height: item.kind == 2 ? 30px : top ? 56px : 36px;
+    border-radius: top ? 12px : 8px;
+    border-width: top ? 1px : 0px;
+    border-color: press.hover ? Theme.copper : Theme.line;
+    background: top ? Theme.card : press.hover ? Theme.card : transparent;
+    if root.item.kind == 2: Text {
+        x: 62px + root.item.depth * 24px; text: root.item.name; color: Theme.muted; font-size: 12.5px;
+    }
+    if root.item.kind != 2: HorizontalLayout {
+        padding-left: 46px + root.item.depth * 24px; padding-right: 52px; spacing: 12px;
+        VerticalLayout { alignment: center; Box { state: root.item.check; } }
+        Glyph { text: root.item.kind == 1 ? "\u{e8b7}" : "\u{e8a5}"; color: root.item.kind == 1 ? Theme.copper : Theme.muted; font-size: 15px; }
+        VerticalLayout {
+            alignment: center; horizontal-stretch: 1; spacing: 1px;
+            Text { text: root.item.name; color: Theme.text; font-weight: root.top ? 600 : 400; overflow: elide; }
+            if root.item.reason != "": Text { text: root.item.reason; color: root.item.warn ? Theme.warn : Theme.muted; font-size: 12.5px; overflow: elide; }
+        }
+        Text { text: root.item.size; color: root.top ? Theme.text : Theme.muted; font-weight: root.top ? 600 : 400; vertical-alignment: center; horizontal-alignment: right; min-width: 70px; }
+    }
+    press := Press {
+        width: 100%; height: 100%; radius: root.border-radius;
+        visible: root.item.kind != 2;
+        enabled: root.enabled;
+        label: root.item.name + ". " + root.item.reason + " " + root.item.size;
+        accessible-role: checkbox;
+        accessible-checkable: true;
+        accessible-checked: root.item.check == 1;
+        clicked => { root.toggle(); }
+    }
+    if root.item.can-open: Press {
+        x: 10px + root.item.depth * 24px; width: 30px; height: 30px; radius: 8px;
+        enabled: root.enabled;
+        label: (root.item.open ? T.t("Cerrar ", "Close ") : T.t("Ver lo que hay en ", "See what is in ")) + root.item.name;
+        clicked => { root.unfold(); }
+        Glyph { width: 100%; height: 100%; text: root.item.open ? "\u{e70d}" : "\u{e76c}"; font-size: 11px; color: parent.hover ? Theme.copper : Theme.muted; }
+    }
+    if root.item.kind != 2: Press {
+        x: parent.width - 42px; width: 30px; height: 30px; radius: 8px;
+        opacity: press.hover || self.hover || self.focused ? 1 : 0.0;
+        label: T.t("Mostrar en el Explorador: ", "Show in Explorer: ") + root.item.name;
+        clicked => { root.reveal(); }
+        Glyph { width: 100%; height: 100%; text: "\u{e8a7}"; font-size: 14px; color: parent.hover ? Theme.copper : Theme.muted; }
+    }
+}
+
 export component MainWindow inherits Window {
     title: "Brisa";
     icon: @image-url("brisa.svg");
@@ -166,7 +260,7 @@ export component MainWindow inherits Window {
     default-font-family: "Segoe UI Variable Text";
     default-font-size: 14px;
 
-    // 0 inicio, 1 lanzador, 2 limpieza
+    // 0 inicio, 1 lanzador, 2 limpieza, 3 desinstalar
     in-out property <int> page: 0;
     in property <string> version;
     in property <bool> admin;
@@ -187,9 +281,24 @@ export component MainWindow inherits Window {
     in property <string> found: "";
     in property <bool> busy;
     in property <bool> can-clean;
-    in property <[string]> confirm-items;
-    in property <string> confirm-total;
-    in-out property <bool> confirming;
+
+    in property <[Program]> programs;
+    in property <[int]> programs-counts: [0, 0, 0];
+    in property <string> programs-note;
+    in-out property <string> programs-query;
+    in-out property <int> programs-filter;
+    in property <bool> by-size: true;
+    in property <bool> removing;
+
+    // Con título, la página de desinstalar enseña los restos de ese programa.
+    in property <string> left-title;
+    in property <[Left]> left-items;
+    in property <string> left-note;
+    in property <bool> left-ready;
+
+    in property <bool> asking;
+    in property <Question> question;
+    in property <[string]> question-items;
 
     callback go(int);
     callback open(string);
@@ -202,13 +311,23 @@ export component MainWindow inherits Window {
     callback scan();
     callback toggle(int);
     callback ask-clean();
-    callback clean();
+    callback answer(bool);
+    callback uninstall(string);
+    callback programs-searched();
+    callback programs-filtered(int);
+    callback reload-programs();
+    callback switch-order();
+    callback left-toggle(string);
+    callback left-unfold(string);
+    callback left-reveal(string);
+    callback left-recycle();
+    callback left-close();
     callback switch-theme();
     callback switch-language();
     callback elevate();
 
     init => { Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light; }
-    changed page => { if (page == 1) { search.focus(); } }
+    changed page => { if (page == 1) { search.take-focus(); } }
     public function sync-scheme() { Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light; }
     public function launch-top() { launch-scroll.top(); }
 
@@ -226,6 +345,7 @@ export component MainWindow inherits Window {
                 Nav { text: T.t("Inicio", "Home"); glyph: "\u{e80f}"; on: root.page == 0; clicked => { root.go(0); } }
                 Nav { text: T.t("Lanzador", "Launcher"); glyph: "\u{e8a9}"; on: root.page == 1; clicked => { root.go(1); } }
                 Nav { text: T.t("Limpieza", "Cleaning"); glyph: "\u{ea99}"; on: root.page == 2; clicked => { root.go(2); } }
+                Nav { text: T.t("Desinstalar", "Uninstall"); glyph: "\u{e74d}"; on: root.page == 3; clicked => { root.go(3); } }
                 Rectangle { vertical-stretch: 1; }
                 HorizontalLayout {
                     spacing: 8px;
@@ -306,22 +426,13 @@ export component MainWindow inherits Window {
                 Title { text: T.t("Lanzador", "Launcher"); note: root.launch-note; }
                 HorizontalLayout {
                     spacing: 10px; padding-right: 14px;
-                    Rectangle {
-                        height: 40px; horizontal-stretch: 1; border-radius: 10px;
-                        background: Theme.card; border-width: search.has-focus ? 1.5px : 1px;
-                        border-color: search.has-focus ? Theme.copper : Theme.line;
-                        Glyph { x: 14px; text: "\u{e721}"; color: Theme.muted; font-size: 14px; }
-                        if search.text == "": Text { x: 42px; text: T.t("Escribe un nombre y pulsa Intro", "Type a name and press Enter"); color: Theme.muted; vertical-alignment: center; }
-                        search := TextInput {
-                            x: 42px; width: parent.width - 56px; height: 100%;
-                            enabled: root.page == 1;
-                            single-line: true; color: Theme.text; vertical-alignment: center;
-                            selection-background-color: Theme.copper; selection-foreground-color: Theme.on-copper;
-                            accessible-role: text-input;
-                            accessible-label: T.t("Buscar un programa para abrirlo", "Find an app to open it");
-                            edited => { root.searched(); }
-                            accepted => { root.open-first(); }
-                        }
+                    search := SearchBox {
+                        horizontal-stretch: 1;
+                        enabled: root.page == 1;
+                        hint: T.t("Escribe un nombre y pulsa Intro", "Type a name and press Enter");
+                        label: T.t("Buscar un programa para abrirlo", "Find an app to open it");
+                        edited => { root.searched(); }
+                        accepted => { root.open-first(); }
                     }
                     Button { glyph: "\u{e72c}"; label: T.t("Actualizar la lista", "Refresh the list"); clicked => { root.reload(); } }
                 }
@@ -383,33 +494,107 @@ export component MainWindow inherits Window {
                     }
                 }
             }
+
+            // ---------- Desinstalar ----------
+            if root.page == 3 && root.left-title == "": VerticalLayout {
+                padding: 36px; padding-bottom: 0px; padding-right: 22px; spacing: 16px;
+                Title { text: T.t("Desinstalar", "Uninstall"); note: root.programs-note; }
+                HorizontalLayout {
+                    spacing: 10px; padding-right: 14px;
+                    SearchBox {
+                        horizontal-stretch: 1;
+                        hint: T.t("Busca un programa", "Find an app");
+                        label: T.t("Buscar un programa para desinstalarlo", "Find an app to uninstall");
+                        text <=> root.programs-query;
+                        edited => { root.programs-searched(); }
+                    }
+                    Button { glyph: "\u{e8cb}"; text: root.by-size ? T.t("Por tamaño", "By size") : T.t("Por nombre", "By name"); label: T.t("Cambiar el orden. Ahora: ", "Change the order. Now: ") + self.text; clicked => { root.switch-order(); } }
+                    Button { glyph: "\u{e72c}"; label: T.t("Actualizar la lista", "Refresh the list"); enabled: !root.removing; clicked => { root.reload-programs(); } }
+                }
+                HorizontalLayout {
+                    spacing: 6px; alignment: start;
+                    for name[i] in [T.t("Todos", "All"), T.t("De escritorio", "Desktop"), "Microsoft Store"]: Filter {
+                        text: name; count: root.programs-counts[i]; on: root.programs-filter == i;
+                        clicked => { root.programs-filtered(i); }
+                    }
+                }
+                Scroll {
+                    vertical-stretch: 1;
+                    content: apps.preferred-height + 28px;
+                    apps := VerticalLayout {
+                        alignment: start; spacing: 7px; width: 100%;
+                        for program in root.programs: ProgramView { program: program; enabled: !root.removing; remove => { root.uninstall(program.id); } }
+                    }
+                }
+            }
+
+            // ---------- Restos ----------
+            if root.page == 3 && root.left-title != "": VerticalLayout {
+                padding: 36px; padding-bottom: 24px; padding-right: 22px; spacing: 16px;
+                Title {
+                    text: root.left-title;
+                    note: T.t("Abre cada carpeta y revisa archivo por archivo. Los datos y la configuración llegan sin marcar, por si vuelves a instalarlo.", "Open each folder and check file by file. Data and settings start unticked, in case you install it again.");
+                }
+                Scroll {
+                    vertical-stretch: 1;
+                    content: tree.preferred-height + 10px;
+                    tree := VerticalLayout {
+                        alignment: start; spacing: 3px; width: 100%;
+                        for item in root.left-items: LeftView {
+                            item: item; enabled: !root.removing;
+                            toggle => { root.left-toggle(item.path); }
+                            unfold => { root.left-unfold(item.path); }
+                            reveal => { root.left-reveal(item.path); }
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    padding-right: 14px;
+                    Card {
+                        height: 68px;
+                        HorizontalLayout {
+                            padding-left: 20px; padding-right: 14px; spacing: 10px;
+                            Text { text: root.left-note; color: Theme.text; vertical-alignment: center; horizontal-stretch: 1; wrap: word-wrap; }
+                            VerticalLayout {
+                                alignment: center;
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    Button { text: T.t("Conservar todo", "Keep everything"); enabled: !root.removing; clicked => { root.left-close(); } }
+                                    Button { primary: true; text: T.t("Enviar a la papelera", "Move to Recycle Bin"); enabled: root.left-ready && !root.removing; clicked => { root.left-recycle(); } }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
-    // ---------- Confirmación ----------
-    if root.confirming: Rectangle {
+    // ---------- Preguntas ----------
+    if root.asking: Rectangle {
         background: #000000.with-alpha(0.55);
         TouchArea { }
         FocusScope {
             init => { self.focus(); }
-            key-pressed(e) => { if (e.text == Key.Escape) { root.confirming = false; } return e.text == Key.Escape ? accept : reject; }
+            key-pressed(e) => { if (e.text == Key.Escape) { root.answer(false); } return e.text == Key.Escape ? accept : reject; }
         }
         Card {
-            width: 440px; height: dialog.preferred-height;
+            width: 460px; height: dialog.preferred-height;
             accessible-role: groupbox;
-            accessible-label: T.t("Confirmar limpieza", "Confirm cleaning");
+            accessible-label: root.question.title + " " + root.question.text;
             dialog := VerticalLayout {
                 padding: 26px; spacing: 14px;
-                Text { text: T.t("¿Borrar ", "Delete ") + root.confirm-total + "?"; font-size: 20px; font-weight: 650; color: Theme.text; }
-                VerticalLayout {
+                Text { text: root.question.title; font-size: 20px; font-weight: 650; color: Theme.text; wrap: word-wrap; }
+                if root.question.text != "": Text { text: root.question.text; color: Theme.text; wrap: word-wrap; }
+                if root.question-items.length > 0: VerticalLayout {
                     spacing: 5px;
-                    for item in root.confirm-items: Text { text: "•  " + item; color: Theme.text; overflow: elide; }
+                    for item in root.question-items: Text { text: "•  " + item; color: Theme.text; overflow: elide; }
                 }
-                Text { text: T.t("Se borra de forma permanente, sin pasar por la papelera.", "It is deleted for good, without going to the Recycle Bin."); color: Theme.warn; wrap: word-wrap; }
+                if root.question.warning != "": Text { text: root.question.warning; color: Theme.warn; wrap: word-wrap; }
                 HorizontalLayout {
                     spacing: 10px; alignment: end; padding-top: 6px;
-                    Button { text: T.t("Cancelar", "Cancel"); clicked => { root.confirming = false; } }
-                    Button { primary: true; text: T.t("Borrar", "Delete"); clicked => { root.confirming = false; root.clean(); } }
+                    if root.question.cancel != "": Button { text: root.question.cancel; clicked => { root.answer(false); } }
+                    if root.question.ok != "": Button { primary: true; text: root.question.ok; clicked => { root.answer(true); } }
                 }
             }
         }

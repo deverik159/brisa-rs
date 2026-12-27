@@ -3,28 +3,36 @@
 use std::{path::PathBuf, sync::OnceLock, time::{Duration, Instant}};
 use windows::{
     Win32::{
-        Foundation::{CloseHandle, HWND},
+        Foundation::{CloseHandle, HANDLE, HWND, WAIT_TIMEOUT},
         Globalization::GetUserDefaultUILanguage,
         Graphics::Dwm::{DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute},
-        Storage::FileSystem::{GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives},
+        Storage::FileSystem::{GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives, GetLongPathNameW},
         System::{
-            Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoTaskMemFree, CoUninitialize},
+            Com::{CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, IPersistFile, STGM_READ},
             Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS},
             Services::*,
+            Threading::{INFINITE, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW, WaitForSingleObject},
         },
         UI::{
             Shell::*,
             WindowsAndMessaging::{SPI_GETCLIENTAREAANIMATION, SW_SHOWNORMAL, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW},
         },
     },
-    core::{GUID, HSTRING, PCWSTR, PWSTR, Result, w},
+    core::{GUID, HSTRING, Interface, PCWSTR, PWSTR, Result, w},
 };
 
 pub struct Folders {
+    pub profile: PathBuf,
     pub local: PathBuf,
     pub roaming: PathBuf,
     pub windows: PathBuf,
+    pub system32: PathBuf,
     pub program_data: PathBuf,
+    /// Archivos de programa, de 64 y de 32 bits.
+    pub programs: Vec<PathBuf>,
+    /// Menú Inicio y escritorio, propios y de todos.
+    pub shortcuts: Vec<PathBuf>,
+    pub shared_shortcuts: Vec<PathBuf>,
     /// Nunca se borran, ni ninguna carpeta que las contenga.
     pub system: Vec<PathBuf>,
     /// Además, tampoco nada de lo que tienen dentro.
@@ -51,16 +59,22 @@ pub fn folders() -> &'static Folders {
         let get = |id: &GUID| known(id).unwrap_or_default();
         let many = |ids: &[&GUID]| ids.iter().filter_map(|i| known(i)).filter(|p| p.is_absolute()).collect::<Vec<_>>();
         Folders {
+            profile: get(&FOLDERID_Profile),
             local: get(&FOLDERID_LocalAppData),
             roaming: get(&FOLDERID_RoamingAppData),
             windows: get(&FOLDERID_Windows),
+            system32: get(&FOLDERID_System),
             program_data: get(&FOLDERID_ProgramData),
+            programs: many(&[&FOLDERID_ProgramFiles, &FOLDERID_ProgramFilesX86]),
+            shortcuts: many(&[&FOLDERID_StartMenu, &FOLDERID_CommonStartMenu, &FOLDERID_Desktop, &FOLDERID_PublicDesktop]),
+            shared_shortcuts: many(&[&FOLDERID_CommonStartMenu, &FOLDERID_PublicDesktop]),
             system: many(&[
                 &FOLDERID_Profile, &FOLDERID_LocalAppData, &FOLDERID_RoamingAppData, &FOLDERID_ProgramData,
                 &FOLDERID_ProgramFiles, &FOLDERID_ProgramFilesX86, &FOLDERID_Windows, &FOLDERID_System,
             ]),
             personal: many(&[
                 &FOLDERID_Documents, &FOLDERID_Desktop, &FOLDERID_Pictures, &FOLDERID_Videos, &FOLDERID_Music, &FOLDERID_Downloads,
+                &FOLDERID_SavedGames, &FOLDERID_SkyDrive,
             ]),
         }
     })
@@ -83,19 +97,90 @@ pub fn wants_motion() -> bool {
     r.is_err() || on.as_bool()
 }
 
-pub fn is_running(exe: &str) -> bool {
+/// Número y nombre de cada proceso abierto.
+fn processes() -> Vec<(u32, String)> {
+    let mut list = Vec::new();
     unsafe {
-        let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return false };
+        let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return list };
         let mut e = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
         let mut more = Process32FirstW(snap, &mut e).is_ok();
-        let mut found = false;
-        while more && !found {
-            let end = e.szExeFile.iter().position(|c| *c == 0).unwrap_or(e.szExeFile.len());
-            found = String::from_utf16_lossy(&e.szExeFile[..end]).eq_ignore_ascii_case(exe);
+        while more {
+            list.push((e.th32ProcessID, text(&e.szExeFile)));
             more = Process32NextW(snap, &mut e).is_ok();
         }
         let _ = CloseHandle(snap);
-        found
+    }
+    list
+}
+
+/// Texto hasta el primer cero.
+fn text(s: &[u16]) -> String {
+    String::from_utf16_lossy(&s[..s.iter().position(|c| *c == 0).unwrap_or(s.len())])
+}
+
+pub fn is_running(exe: &str) -> bool {
+    processes().iter().any(|p| p.1.eq_ignore_ascii_case(exe))
+}
+
+/// Ruta completa de los programas abiertos que Windows deja consultar.
+pub fn running_files() -> Vec<String> {
+    let path = |(id, _): (u32, String)| unsafe {
+        let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, id).ok()?;
+        let (mut buffer, mut n) = (vec![0u16; 32768], 32768);
+        let r = QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, PWSTR(buffer.as_mut_ptr()), &mut n);
+        let _ = CloseHandle(p);
+        r.ok().map(|()| String::from_utf16_lossy(&buffer[..n as usize]))
+    };
+    processes().into_iter().filter_map(path).collect()
+}
+
+/// Sustituye las variables como %ProgramFiles%; deja igual las que no existen.
+pub fn expand(s: &str) -> String {
+    let mut out = String::new();
+    let mut rest = s;
+    while let Some((before, after)) = rest.split_once('%') {
+        out += before;
+        match after.split_once('%').and_then(|(name, tail)| Some((std::env::var(name).ok()?, tail))) {
+            Some((value, tail)) => {
+                out += &value;
+                rest = tail;
+            }
+            None => {
+                out.push('%');
+                rest = after;
+            }
+        }
+    }
+    out + rest
+}
+
+/// Cambia los nombres cortos como PROGRA~1 por los completos, en la parte de la ruta que existe.
+pub fn long_path(path: &str) -> String {
+    if !path.contains('~') {
+        return path.to_string();
+    }
+    let mut end = path.len();
+    loop {
+        let mut buffer = vec![0u16; 32768];
+        let n = unsafe { GetLongPathNameW(&HSTRING::from(&path[..end]), Some(&mut buffer)) } as usize;
+        if n > 0 && n < buffer.len() {
+            return String::from_utf16_lossy(&buffer[..n]) + &path[end..];
+        }
+        match path[..end].rfind('\\') {
+            Some(i) if i > 2 => end = i,
+            _ => return path.to_string(),
+        }
+    }
+}
+
+/// A dónde lleva un acceso directo.
+pub fn shortcut_target(path: &str) -> Option<String> {
+    unsafe {
+        let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
+        link.cast::<IPersistFile>().ok()?.Load(&HSTRING::from(path), STGM_READ).ok()?;
+        let mut buffer = [0u16; 1024];
+        link.GetPath(&mut buffer, std::ptr::null_mut(), 0).ok()?;
+        Some(text(&buffer)).filter(|s| !s.is_empty())
     }
 }
 
@@ -187,19 +272,41 @@ pub fn disks() -> Vec<Disk> {
     list
 }
 
+/// Un programa que abrió Brisa.
+pub struct Process(HANDLE);
+unsafe impl Send for Process {}
+impl Process {
+    pub fn is_open(&self) -> bool {
+        unsafe { WaitForSingleObject(self.0, 0) == WAIT_TIMEOUT }
+    }
+    pub fn wait(&self) {
+        unsafe { WaitForSingleObject(self.0, INFINITE) };
+    }
+}
+impl Drop for Process {
+    fn drop(&mut self) {
+        let _ = unsafe { CloseHandle(self.0) };
+    }
+}
+
 /// Abre un archivo, carpeta o `shell:` como lo haría el Explorador.
 pub fn shell_open(file: &str, args: Option<&str>, verb: PCWSTR) -> Result<()> {
-    let (file, args) = (HSTRING::from(file), HSTRING::from(args.unwrap_or_default()));
+    start(file, args.unwrap_or_default(), verb).map(drop)
+}
+
+pub fn start(file: &str, args: &str, verb: PCWSTR) -> Result<Option<Process>> {
+    let (file, args) = (HSTRING::from(file), HSTRING::from(args));
     let mut i = SHELLEXECUTEINFOW {
         cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
-        fMask: SEE_MASK_FLAG_NO_UI,
+        fMask: SEE_MASK_FLAG_NO_UI | SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC,
         lpVerb: verb,
         lpFile: PCWSTR(file.as_ptr()),
         lpParameters: PCWSTR(args.as_ptr()),
         nShow: SW_SHOWNORMAL.0,
         ..Default::default()
     };
-    unsafe { ShellExecuteExW(&mut i) }
+    unsafe { ShellExecuteExW(&mut i) }?;
+    Ok(if i.hProcess.is_invalid() { None } else { Some(Process(i.hProcess)) })
 }
 
 /// Abre otra copia con permisos de administrador; Windows pide la confirmación.

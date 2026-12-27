@@ -166,18 +166,23 @@ pub fn read() -> Result<Vec<App>> {
     Ok(list)
 }
 
-/// Entrega cada icono en cuanto está listo.
-pub fn load_icons(ids: Vec<String>, mut ready: impl FnMut(usize, Icon)) {
+/// Nombre con el que el Explorador encuentra un programa del menú Inicio.
+pub fn shell_name(id: &str) -> String {
+    format!("{ROOT}{id}")
+}
+
+/// Entrega cada icono en cuanto está listo. Vale para programas del menú Inicio y para archivos.
+pub fn load_icons(names: Vec<String>, mut ready: impl FnMut(usize, Icon)) {
     let _com = sys::Com::new();
-    for (i, id) in ids.iter().enumerate() {
-        if let Some(icon) = icon(id) {
+    for (i, name) in names.iter().enumerate() {
+        if let Some(icon) = icon(name) {
             ready(i, icon);
         }
     }
 }
 
-fn icon(id: &str) -> Option<Icon> {
-    let factory: IShellItemImageFactory = unsafe { SHCreateItemFromParsingName(&HSTRING::from(format!("{ROOT}{id}")), None) }.ok()?;
+fn icon(name: &str) -> Option<Icon> {
+    let factory: IShellItemImageFactory = unsafe { SHCreateItemFromParsingName(&HSTRING::from(name), None) }.ok()?;
     // Si el programa solo trae un icono pequeño, a 96 Windows lo devuelve diminuto dentro de un marco.
     let mut last = None;
     for (size, enough) in [(96, 0.35), (48, 0.12), (32, 0.12)] {
@@ -252,7 +257,7 @@ fn render(factory: &IShellItemImageFactory, size: i32) -> Option<Icon> {
 
 /// Como administrador se pasa por el Explorador, para que el programa se abra con permisos normales.
 pub fn open(id: &str) -> Result<()> {
-    let full = if id.contains("://") { id.to_string() } else { format!("{ROOT}{id}") };
+    let full = if id.contains("://") { id.to_string() } else { shell_name(id) };
     if sys::is_admin() {
         let explorer = sys::folders().windows.join("explorer.exe");
         sys::shell_open(&explorer.to_string_lossy(), Some(&format!("\"{full}\"")), PCWSTR::null())
@@ -324,7 +329,7 @@ mod tests {
         assert!(!apps.is_empty());
         let some = apps.len().min(12);
         let mut icons = 0;
-        load_icons(apps.iter().take(12).map(|a| a.id.clone()).collect(), |_, i| icons += usize::from(fill(&i) > 0.0));
+        load_icons(apps.iter().take(12).map(|a| shell_name(&a.id)).collect(), |_, i| icons += usize::from(fill(&i) > 0.0));
         assert!(icons * 10 >= some * 8, "solo {icons} iconos de {some}");
         for k in Kind::ALL {
             println!("{}: {}", k.name().0, apps.iter().filter(|a| a.auto == k).map(|a| a.name.as_str()).collect::<Vec<_>>().join(", "));

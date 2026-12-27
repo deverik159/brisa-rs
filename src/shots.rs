@@ -1,11 +1,15 @@
 //! Recorre las pantallas con la ventana fuera de la vista, comprueba lo que muestran y guarda capturas.
-//! No abre programas ni borra nada: usa una carpeta de ajustes propia y nunca confirma la limpieza.
+//! Solo borra y desinstala lo que él mismo crea, y usa una carpeta de ajustes propia.
+//! `brisa <carpeta>` recorre todo menos el desinstalador; `brisa <carpeta> restos`, solo el desinstalador.
 
-use crate::{MainWindow, app, clean};
+use crate::{MainWindow, app, clean, leftovers};
 use slint::{ComponentHandle, LogicalSize, Model, PhysicalPosition, Timer, TimerMode};
-use std::{cell::RefCell, collections::VecDeque, fs, path::PathBuf, rc::Rc, time::{Duration, Instant}};
+use std::{cell::RefCell, collections::VecDeque, fs, path::{Path, PathBuf}, rc::Rc, time::{Duration, Instant}};
 
-type Step = (&'static str, u64, Box<dyn Fn(&MainWindow)>);
+type Act = Box<dyn Fn(&MainWindow)>;
+type Until = Box<dyn Fn(&MainWindow) -> bool>;
+/// Nombre de la captura, espera en milisegundos, lo que se hace y, si lo hay, lo que se espera antes de seguir.
+type Step = (&'static str, u64, Act, Option<Until>);
 
 fn tiles(ui: &MainWindow) -> usize {
     ui.get_sections().iter().map(|s| s.tiles.row_count()).sum()
@@ -24,7 +28,8 @@ fn save(ui: &MainWindow, to: PathBuf) {
 
 pub fn run() -> Result<(), slint::PlatformError> {
     let dir = PathBuf::from(std::env::args().nth(1).expect("carpeta de capturas"));
-    let home = dir.join("ajustes");
+    let left = std::env::args().nth(2).as_deref() == Some("restos");
+    let home = dir.join(if left { "ajustes-restos" } else { "ajustes" });
     let _ = fs::remove_dir_all(&home);
     fs::create_dir_all(&home).unwrap();
     fs::write(home.join("settings.txt"), "dark=true\nlang=es").unwrap();
@@ -34,9 +39,17 @@ pub fn run() -> Result<(), slint::PlatformError> {
     ui.show()?;
     println!("      ventana en {} ms", start.elapsed().as_millis());
 
-    let h = home.clone();
+    if left {
+        let fake = Rc::new(Fake::new());
+        return play(&ui, dir, uninstall_steps(&fake));
+    }
+    let steps = tour_steps(&dir, home);
+    play(&ui, dir, steps)
+}
+
+fn tour_steps(dir: &Path, h: PathBuf) -> VecDeque<Step> {
     let mut steps: VecDeque<Step> = VecDeque::new();
-    let mut add = |name, wait, f: Box<dyn Fn(&MainWindow)>| steps.push_back((name, wait, f));
+    let mut add = |name, wait, f: Act| steps.push_back((name, wait, f, None));
     add("", 1500, Box::new(|_| ()));
     add("inicio", 2500, Box::new(|ui| check(tiles(ui) > 20, "lee los programas")));
     add("", 0, Box::new(|ui| check(ui.get_favourites_are_games() && ui.get_favourites().row_count() > 0, "sin favoritos, enseña los juegos")));
@@ -66,9 +79,9 @@ pub fn run() -> Result<(), slint::PlatformError> {
     }));
     add("", 6000, Box::new(|ui| ui.invoke_go(2)));
     add("limpieza", 900, Box::new(|ui| check(!ui.get_busy() && ui.get_found() != "" && ui.get_can_clean(), "analiza sin borrar")));
-    add("confirmar", 400, Box::new(|ui| { ui.invoke_ask_clean(); check(ui.get_confirming(), "pide confirmación") }));
+    add("confirmar", 400, Box::new(|ui| { ui.invoke_ask_clean(); check(ui.get_asking(), "pide confirmación") }));
     add("claro-limpieza", 500, Box::new(|ui| {
-        ui.set_confirming(false);
+        ui.invoke_answer(false);
         ui.invoke_switch_theme();
         ui.invoke_switch_language();
         check(ui.get_rules().row_data(0).unwrap().title == "Temporary files", "cambia a inglés");
@@ -99,13 +112,14 @@ pub fn run() -> Result<(), slint::PlatformError> {
     add("", 300, Box::new(move |ui| {
         check(ui.get_found() == "3 MB" && t.join("sub").join("a.tmp").exists(), "mide los archivos de prueba");
         ui.invoke_ask_clean();
-        ui.set_confirming(false);
+        ui.invoke_answer(false);
         ui.invoke_scan();
     }));
     let t = trash.clone();
     add("", 1500, Box::new(move |ui| {
         check(t.join("sub").join("a.tmp").exists(), "cancelar no borra nada");
-        ui.invoke_clean();
+        ui.invoke_ask_clean();
+        ui.invoke_answer(true);
     }));
     add("limpio", 300, Box::new(move |ui| {
         check(!trash.join("sub").exists() && trash.join("en-uso.tmp").exists(), "borra lo marcado y respeta lo que está en uso");
@@ -114,13 +128,139 @@ pub fn run() -> Result<(), slint::PlatformError> {
         let _ = fs::remove_dir_all(&trash);
     }));
 
+    steps
+}
+
+/// Un programa que no existe, apuntado en Windows como instalado, con archivos y desinstalador propios.
+struct Fake {
+    name: String,
+    root: PathBuf,
+    dir: PathBuf,
+    data: PathBuf,
+}
+
+const KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall";
+
+impl Fake {
+    fn new() -> Self {
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let name = format!("BrisaPrueba{stamp}");
+        let root = std::env::temp_dir().join(format!("caja-{name}"));
+        let me = Self { dir: root.join(&name), data: crate::sys::folders().local.join(&name), root, name };
+        fs::create_dir_all(me.dir.join("resto")).unwrap();
+        fs::write(me.dir.join("resto").join("log.txt"), vec![1; 700 << 10]).unwrap();
+        fs::write(me.dir.join("config.ini"), vec![1; 300]).unwrap();
+        fs::create_dir_all(&me.data).unwrap();
+        fs::write(me.data.join("partida.sav"), "x").unwrap();
+        fs::write(me.root.join("nada.cmd"), "@exit\r\n").unwrap();
+        // Se cierra al instante y termina después, como hacen muchos de verdad.
+        fs::write(me.root.join("fin.cmd"), format!("@ping -n 4 127.0.0.1 >nul\r\n@reg delete \"HKCU\\{KEY}\\{}\" /f >nul\r\n@exit\r\n", me.name)).unwrap();
+        fs::write(me.root.join("quitar.cmd"), format!("@start \"\" /min cmd /c \"{}\"\r\n@exit\r\n", me.root.join("fin.cmd").display())).unwrap();
+        let k = windows_registry::CURRENT_USER.create(format!("{KEY}\\{}", me.name)).unwrap();
+        k.set_string("DisplayName", &me.name).unwrap();
+        k.set_string("InstallLocation", me.dir.to_string_lossy()).unwrap();
+        me.uninstaller("nada.cmd");
+        me
+    }
+    fn uninstaller(&self, file: &str) {
+        let k = windows_registry::CURRENT_USER.create(format!("{KEY}\\{}", self.name)).unwrap();
+        k.set_string("UninstallString", format!("\"{}\"", self.root.join(file).display())).unwrap();
+    }
+    fn id(&self) -> String {
+        format!("cu|{}", self.name)
+    }
+}
+
+impl Drop for Fake {
+    fn drop(&mut self) {
+        let _ = windows_registry::CURRENT_USER.remove_tree(format!("{KEY}\\{}", self.name));
+        let _ = fs::remove_dir_all(&self.data);
+        let _ = fs::remove_dir_all(&self.root);
+        leftovers::purge_test_items(&self.name);
+    }
+}
+
+fn uninstall_steps(fake: &Rc<Fake>) -> VecDeque<Step> {
+    let mut steps: VecDeque<Step> = VecDeque::new();
+    let mut step = |name, wait, act: fn(&MainWindow, &Fake), until: fn(&MainWindow, &Fake) -> bool| {
+        let (a, b) = (fake.clone(), fake.clone());
+        steps.push_back((name, wait, Box::new(move |ui: &MainWindow| act(ui, &a)), Some(Box::new(move |ui: &MainWindow| until(ui, &b)))));
+    };
+    fn there(ui: &MainWindow, f: &Fake) -> bool {
+        ui.get_programs().iter().any(|p| p.id == f.id().as_str())
+    }
+    fn children(ui: &MainWindow) -> usize {
+        ui.get_left_items().iter().filter(|i| i.depth > 0).count()
+    }
+
+    step("desinstalar", 30000, |ui, _f| ui.invoke_go(3), |ui, f| there(ui, f) && ui.get_programs_counts().row_data(2) > Some(0) && ui.get_programs().iter().filter(|p| p.has_icon).count() > 10 && ui.get_programs().iter().any(|p| p.id == f.id().as_str() && !p.size.is_empty()));
+    step("desinstalar-buscar", 300, |ui, f| {
+        check(there(ui, f), "lee los programas instalados");
+        let sizes: Vec<_> = ui.get_programs().iter().map(|p| p.share).collect();
+        check(sizes.is_sorted_by(|a, b| a >= b), "ordena por tamaño");
+        ui.invoke_switch_order();
+        let names: Vec<_> = ui.get_programs().iter().map(|p| crate::text::fold(&p.name)).collect();
+        check(names.is_sorted(), "ordena por nombre");
+        ui.set_programs_query(f.name.to_uppercase().into());
+        ui.invoke_programs_searched();
+        check(ui.get_programs().row_count() == 1, "busca por nombre");
+        ui.invoke_uninstall(f.id().into());
+        check(ui.get_asking(), "pregunta antes de desinstalar");
+    }, |_ui, _f| false);
+    step("", 8000, |ui, f| {
+        ui.invoke_answer(false);
+        check(!ui.get_removing() && !ui.get_asking(), "cancelar no desinstala");
+        ui.invoke_uninstall(f.id().into());
+        ui.invoke_answer(true);
+    }, |ui, _f| ui.get_asking());
+    step("esperando", 1200, |ui, _f| check(ui.get_asking() && ui.get_question().ok.is_empty(), "espera al desinstalador"), |_ui, _f| false);
+    step("", 8000, |ui, _f| ui.invoke_answer(false), |ui, _f| !ui.get_removing());
+    step("", 3000, |ui, f| {
+        check(ui.get_left_title() == "" && f.dir.exists(), "dejar de esperar no toca nada");
+        f.uninstaller("quitar.cmd");
+        ui.invoke_reload_programs();
+    }, |_ui, _f| false);
+    step("", 25000, |ui, f| {
+        ui.invoke_uninstall(f.id().into());
+        ui.invoke_answer(true);
+    }, |ui, _f| ui.get_left_title() != "");
+    step("", 5000, |ui, f| {
+        check(ui.get_left_title() == format!("Restos de {}", f.name), "detecta el final real y enseña los restos");
+        let items: Vec<_> = ui.get_left_items().iter().collect();
+        check(items.len() == 2 && items[0].check == 1 && items[1].check == 0, "marca el programa y deja sin marcar los datos");
+        ui.invoke_left_unfold(f.dir.to_string_lossy().as_ref().into());
+    }, |ui, _f| children(ui) == 2);
+    step("restos", 5000, |ui, f| {
+        check(children(ui) == 2, "abre la carpeta");
+        ui.invoke_left_unfold(f.dir.join("resto").to_string_lossy().as_ref().into());
+        ui.invoke_left_toggle(f.dir.join("config.ini").to_string_lossy().as_ref().into());
+        check(ui.get_left_items().iter().any(|i| i.name == "config.ini" && i.check == 0) && ui.get_left_items().row_data(0).unwrap().check == 2, "quitar un archivo deja la carpeta a medias");
+    }, |ui, _f| children(ui) == 3);
+    step("restos-claro", 500, |ui, _f| {
+        ui.invoke_switch_theme();
+        ui.invoke_switch_language();
+        ui.window().set_size(LogicalSize::new(860.0, 580.0));
+    }, |_ui, _f| false);
+    step("restos-fin", 15000, |ui, _f| ui.invoke_left_recycle(), |ui, _f| !ui.get_removing() && ui.get_asking());
+    step("desinstalar-claro", 1500, |ui, f| {
+        check(!f.dir.join("resto").exists() && f.dir.join("config.ini").exists() && f.data.join("partida.sav").exists(), "quita lo marcado y respeta lo demás");
+        check(leftovers::purge_test_items(&f.name) == 1, "lo quitado estaba en la papelera");
+        ui.invoke_answer(true);
+        ui.set_programs_query("".into());
+        ui.invoke_switch_order();
+        check(ui.get_left_title() == "" && !there(ui, f), "vuelve a la lista, ya sin el programa");
+    }, |_ui, _f| false);
+    steps
+}
+
+fn play(ui: &MainWindow, dir: PathBuf, steps: VecDeque<Step>) -> Result<(), slint::PlatformError> {
     let steps = Rc::new(RefCell::new(steps));
     let (timer, weak) = (Timer::default(), ui.as_weak());
-    let mut current: Option<(&'static str, Instant)> = None;
+    let mut current: Option<(&'static str, Instant, Option<Until>)> = None;
     timer.start(TimerMode::Repeated, Duration::from_millis(50), move || {
         let ui = weak.unwrap();
-        if let Some((name, due)) = current {
-            if Instant::now() < due {
+        if let Some((name, due, until)) = &current {
+            if Instant::now() < *due && !until.as_ref().is_some_and(|u| u(&ui)) {
                 return;
             }
             if !name.is_empty() {
@@ -128,9 +268,9 @@ pub fn run() -> Result<(), slint::PlatformError> {
             }
         }
         match steps.borrow_mut().pop_front() {
-            Some((name, wait, f)) => {
+            Some((name, wait, f, until)) => {
                 f(&ui);
-                current = Some((name, Instant::now() + Duration::from_millis(wait)));
+                current = Some((name, Instant::now() + Duration::from_millis(wait), until));
             }
             None => {
                 let _ = slint::quit_event_loop();
