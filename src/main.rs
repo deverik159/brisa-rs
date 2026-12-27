@@ -7,6 +7,7 @@ mod leftovers;
 mod programs;
 #[cfg(feature = "shots")]
 mod shots;
+mod startup;
 mod sys;
 mod text;
 
@@ -19,6 +20,14 @@ fn main() -> Result<(), slint::PlatformError> {
         && flag == leftovers::HELPER
     {
         leftovers::helper(list);
+        return Ok(());
+    }
+    // Y para apagar o encender algo que se abre con Windows para todos los usuarios.
+    if let [_, flag, on, id] = args.as_slice()
+        && flag == startup::HELPER
+    {
+        // Quien lo pidió comprueba después cómo quedó.
+        let _ = startup::helper(on, id);
         return Ok(());
     }
     #[cfg(feature = "shots")]

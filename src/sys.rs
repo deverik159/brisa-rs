@@ -3,7 +3,7 @@
 use std::{path::PathBuf, sync::OnceLock, time::{Duration, Instant}};
 use windows::{
     Win32::{
-        Foundation::{CloseHandle, HANDLE, HWND, WAIT_TIMEOUT},
+        Foundation::{CloseHandle, HANDLE, HWND, PROPERTYKEY, WAIT_TIMEOUT},
         Globalization::GetUserDefaultUILanguage,
         Graphics::Dwm::{DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute},
         Storage::FileSystem::{GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives, GetLongPathNameW},
@@ -33,6 +33,9 @@ pub struct Folders {
     /// Menú Inicio y escritorio, propios y de todos.
     pub shortcuts: Vec<PathBuf>,
     pub shared_shortcuts: Vec<PathBuf>,
+    /// Lo que hay dentro se abre al iniciar sesión.
+    pub startup: PathBuf,
+    pub shared_startup: PathBuf,
     /// Nunca se borran, ni ninguna carpeta que las contenga.
     pub system: Vec<PathBuf>,
     /// Además, tampoco nada de lo que tienen dentro.
@@ -67,6 +70,8 @@ pub fn folders() -> &'static Folders {
             program_data: get(&FOLDERID_ProgramData),
             programs: many(&[&FOLDERID_ProgramFiles, &FOLDERID_ProgramFilesX86]),
             shortcuts: many(&[&FOLDERID_StartMenu, &FOLDERID_CommonStartMenu, &FOLDERID_Desktop, &FOLDERID_PublicDesktop]),
+            startup: get(&FOLDERID_Startup),
+            shared_startup: get(&FOLDERID_CommonStartup),
             shared_shortcuts: many(&[&FOLDERID_CommonStartMenu, &FOLDERID_PublicDesktop]),
             system: many(&[
                 &FOLDERID_Profile, &FOLDERID_LocalAppData, &FOLDERID_RoamingAppData, &FOLDERID_ProgramData,
@@ -270,6 +275,25 @@ pub fn disks() -> Vec<Disk> {
     let home = folders().windows.to_string_lossy().chars().next().unwrap_or('C').to_ascii_uppercase();
     list.sort_by_key(|d| (d.letter != home, d.letter));
     list
+}
+
+/// Descripción y fabricante que declara un archivo; vacíos si no los tiene.
+pub fn file_details(path: &str) -> (String, String) {
+    const DESCRIPTION: PROPERTYKEY = PROPERTYKEY { fmtid: GUID::from_u128(0x0cef7d53_fa64_11d1_a203_0000f81fedee), pid: 3 };
+    const COMPANY: PROPERTYKEY = PROPERTYKEY { fmtid: GUID::from_u128(0xd5cdd502_2e9c_101b_9397_08002b2cf9ae), pid: 15 };
+    // Una ruta de red podría dejar la lista esperando a un servidor apagado.
+    if path.starts_with(r"\\") {
+        return Default::default();
+    }
+    let Ok(item) = (unsafe { SHCreateItemFromParsingName::<_, _, IShellItem2>(&HSTRING::from(path), None) }) else { return Default::default() };
+    let get = |k: &PROPERTYKEY| unsafe { item.GetString(k).map(|p| take(p)) }.unwrap_or_default().trim().to_string();
+    (get(&DESCRIPTION), get(&COMPANY))
+}
+
+/// La hora como la guarda Windows: décimas de microsegundo desde 1601.
+pub fn file_time_now() -> u64 {
+    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    116_444_736_000_000_000 + (since.as_nanos() / 100) as u64
 }
 
 /// Un programa que abrió Brisa.

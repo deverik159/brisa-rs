@@ -1,6 +1,6 @@
 //! Recorre las pantallas con la ventana fuera de la vista, comprueba lo que muestran y guarda capturas.
 //! Solo borra y desinstala lo que él mismo crea, y usa una carpeta de ajustes propia.
-//! `brisa <carpeta>` recorre todo menos el desinstalador; `brisa <carpeta> restos`, solo el desinstalador.
+//! `brisa <carpeta>` recorre lo principal; con `restos` o `arranque` detrás, solo esa página.
 
 use crate::{MainWindow, app, clean, leftovers};
 use slint::{ComponentHandle, LogicalSize, Model, PhysicalPosition, Timer, TimerMode};
@@ -28,8 +28,8 @@ fn save(ui: &MainWindow, to: PathBuf) {
 
 pub fn run() -> Result<(), slint::PlatformError> {
     let dir = PathBuf::from(std::env::args().nth(1).expect("carpeta de capturas"));
-    let left = std::env::args().nth(2).as_deref() == Some("restos");
-    let home = dir.join(if left { "ajustes-restos" } else { "ajustes" });
+    let part = std::env::args().nth(2).unwrap_or_default();
+    let home = dir.join(format!("ajustes{part}"));
     let _ = fs::remove_dir_all(&home);
     fs::create_dir_all(&home).unwrap();
     fs::write(home.join("settings.txt"), "dark=true\nlang=es").unwrap();
@@ -39,9 +39,10 @@ pub fn run() -> Result<(), slint::PlatformError> {
     ui.show()?;
     println!("      ventana en {} ms", start.elapsed().as_millis());
 
-    if left {
-        let fake = Rc::new(Fake::new());
-        return play(&ui, dir, uninstall_steps(&fake));
+    match part.as_str() {
+        "restos" => return play(&ui, dir, uninstall_steps(&Rc::new(Fake::new()))),
+        "arranque" => return play(&ui, dir, startup_steps()),
+        _ => {}
     }
     let steps = tour_steps(&dir, home);
     play(&ui, dir, steps)
@@ -250,6 +251,51 @@ fn uninstall_steps(fake: &Rc<Fake>) -> VecDeque<Step> {
         ui.invoke_switch_order();
         check(ui.get_left_title() == "" && !there(ui, f), "vuelve a la lista, ya sin el programa");
     }, |_ui, _f| false);
+    steps
+}
+
+/// Una entrada de arranque de mentira, que se quita al terminar.
+struct Entry(String);
+const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+const APPROVED: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
+impl Drop for Entry {
+    fn drop(&mut self) {
+        for key in [RUN, APPROVED] {
+            let _ = windows_registry::CURRENT_USER.options().read().write().open(key).and_then(|k| k.remove_value(&self.0));
+        }
+    }
+}
+
+fn startup_steps() -> VecDeque<Step> {
+    let name = format!("Brisa Prueba {}", std::process::id());
+    let me = std::env::current_exe().unwrap();
+    windows_registry::CURRENT_USER.create(RUN).unwrap().set_string(&name, format!("\"{}\" icon", me.display())).unwrap();
+    let entry = Rc::new(Entry(name));
+    let mut steps: VecDeque<Step> = VecDeque::new();
+    let mut step = |name, wait, act: fn(&MainWindow, &str), until: fn(&MainWindow, &str) -> bool| {
+        let (a, b) = (entry.clone(), entry.clone());
+        steps.push_back((name, wait, Box::new(move |ui: &MainWindow| act(ui, &a.0)), Some(Box::new(move |ui: &MainWindow| until(ui, &b.0)))));
+    };
+    fn on(ui: &MainWindow, name: &str) -> Option<bool> {
+        ui.get_starters().iter().find(|s| s.name == name).map(|s| s.on)
+    }
+    fn mark(name: &str) -> Option<u8> {
+        windows_registry::CURRENT_USER.open(APPROVED).and_then(|k| k.get_value(name)).ok().and_then(|v| v.first().copied())
+    }
+    step("", 15000, |ui, _| ui.invoke_go(4), |ui, n| on(ui, n).is_some() && ui.get_starters().iter().filter(|s| s.has_icon).count() > 3);
+    step("arranque", 400, |ui, n| check(on(ui, n) == Some(true) && mark(n).is_none(), "enseña lo que se abre con Windows"), |_, _| false);
+    step("arranque-apagado", 4000, |ui, n| ui.invoke_switch_starter(format!("run|cu|{n}").into()), |ui, n| !ui.get_switching() && on(ui, n) == Some(false));
+    step("", 4000, |ui, n| {
+        check(on(ui, n) == Some(false) && mark(n) == Some(3), "lo apaga con un clic");
+        check(windows_registry::CURRENT_USER.open(RUN).unwrap().get_string(n).is_ok(), "apagar no lo borra");
+        ui.invoke_switch_starter(format!("run|cu|{n}").into());
+    }, |ui, n| !ui.get_switching() && on(ui, n) == Some(true));
+    step("arranque-claro", 700, |ui, n| {
+        check(on(ui, n) == Some(true) && mark(n) == Some(2), "lo vuelve a encender");
+        ui.invoke_switch_theme();
+        ui.invoke_switch_language();
+        ui.window().set_size(LogicalSize::new(860.0, 580.0));
+    }, |_, _| false);
     steps
 }
 

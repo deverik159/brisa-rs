@@ -37,6 +37,7 @@ struct State {
     pending: Option<Ask>,
     uninstaller: uninstall::Uninstaller,
     opened_programs: bool,
+    startup: startup::Startup,
 }
 
 type Shared = Rc<RefCell<State>>;
@@ -70,6 +71,7 @@ macro_rules! put {
     }};
 }
 
+mod startup;
 mod uninstall;
 
 impl State {
@@ -270,6 +272,7 @@ impl State {
         self.show_rules();
         self.show_programs();
         self.show_left();
+        self.show_startup();
         paint_frame(&ui);
     }
 
@@ -475,7 +478,7 @@ pub fn build(home: PathBuf) -> Result<MainWindow, slint::PlatformError> {
     let mut s = State {
         ui: ui.as_weak(), home, lang: if sys::speaks_spanish() { Lang::Es } else { Lang::En }, dark: true,
         apps: Vec::new(), icons: Vec::new(), loaded: false, loading: false, rules: clean::catalogue(), scanned: false, note: None,
-        pending: None, uninstaller: Default::default(), opened_programs: false,
+        pending: None, uninstaller: Default::default(), opened_programs: false, startup: Default::default(),
     };
     for line in s.lines("settings.txt") {
         match line.trim() {
@@ -512,6 +515,10 @@ pub fn build(home: PathBuf) -> Result<MainWindow, slint::PlatformError> {
         if page == 3 && !s.borrow().opened_programs {
             s.borrow_mut().opened_programs = true;
             uninstall::load(&s);
+        }
+        // Otros programas cambian esta lista a menudo: se lee cada vez que se abre la página.
+        if page == 4 {
+            startup::load(&s);
         }
     });
     on!(on_open, |s, id| { let i = s.borrow().position(&id); if let Some(i) = i { s.borrow_mut().open(i) } });
@@ -564,6 +571,9 @@ pub fn build(home: PathBuf) -> Result<MainWindow, slint::PlatformError> {
     on!(on_left_reveal, |_s, path| { let _ = crate::leftovers::reveal(&path); });
     on!(on_left_recycle, |s| uninstall::recycle(&s));
     on!(on_left_close, |s| uninstall::close(&s));
+    on!(on_reload_startup, |s| startup::load(&s));
+    on!(on_switch_starter, |s, id| startup::switch(&s, &id));
+    on!(on_reveal_starter, |s, id| startup::reveal(&s, &id));
     on!(on_switch_theme, |s| { let mut s = s.borrow_mut(); s.dark = !s.dark; s.show_all(); s.save_settings() });
     on!(on_switch_language, |s| {
         let mut s = s.borrow_mut();

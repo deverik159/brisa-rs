@@ -171,6 +171,22 @@ export component Box inherits Rectangle {
     if root.state == 2: Rectangle { width: 9px; height: 9px; border-radius: 2.5px; background: Theme.copper; }
 }
 
+// Interruptor. Solo el dibujo: la fila entera es la zona pulsable.
+export component Switch inherits Rectangle {
+    in property <bool> on;
+    width: 44px; height: 24px; border-radius: 12px;
+    background: on ? Theme.copper : transparent;
+    border-width: on ? 0px : 1.5px;
+    border-color: Theme.muted;
+    animate background { duration: Theme.quick; }
+    Rectangle {
+        width: 16px; height: 16px; border-radius: 8px;
+        x: root.on ? 24px : 4px;
+        background: root.on ? Theme.on-copper : Theme.muted;
+        animate x { duration: Theme.quick; easing: ease-out; }
+    }
+}
+
 export component Filter inherits Rectangle {
     in property <string> text;
     in property <int> count: -1;
