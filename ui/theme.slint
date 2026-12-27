@@ -1,0 +1,27 @@
+// Cobre y pátina: el óxido del metal junto al mar.
+export global Theme {
+    in-out property <bool> dark: true;
+    // Falso si Windows tiene las animaciones desactivadas.
+    in-out property <bool> motion: true;
+    in-out property <string> icons: "Segoe Fluent Icons";
+
+    out property <color> bg: dark ? #0b1417 : #eef3f2;
+    out property <color> side: dark ? #0e1a1e : #e3ebe9;
+    out property <color> card: dark ? #13232a : #ffffff;
+    out property <color> raised: dark ? #1a2f37 : #f5f9f8;
+    out property <color> line: dark ? #21383f : #d3dfdc;
+    out property <color> text: dark ? #eaf2f0 : #10262b;
+    out property <color> muted: dark ? #8fa9aa : #55696c;
+    out property <color> copper: dark ? #f0935c : #a8481a;
+    out property <color> on-copper: dark ? #24120a : #ffffff;
+    out property <color> patina: dark ? #63cdb5 : #17705f;
+    out property <color> warn: dark ? #f4c06a : #8a5a00;
+    out property <duration> quick: motion ? 140ms : 0ms;
+}
+
+export global T {
+    in-out property <bool> en: false;
+    pure public function t(es: string, english: string) -> string {
+        return root.en ? english : es;
+    }
+}

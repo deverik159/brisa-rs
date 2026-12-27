@@ -1,0 +1,417 @@
+import { Theme, T } from "theme.slint";
+import { Button, Card, Filter, Glyph, Press, Scroll, Tank, Title } from "widgets.slint";
+import { Palette } from "std-widgets.slint";
+export { Theme, T }
+
+export struct Tile { id: string, name: string, initial: string, icon: image, has-icon: bool, pinned: bool, kind: int, moved: bool }
+export struct Section { title: string, tiles: [Tile] }
+export struct Rule { index: int, group: string, title: string, about: string, status: string, detail: string, share: float, on: bool, allowed: bool, blocked: bool }
+export struct Drive { name: string, free: string, total: string, level: float }
+
+component Nav inherits Rectangle {
+    in property <string> text;
+    in property <string> glyph;
+    in property <bool> on;
+    callback clicked;
+    height: 42px;
+    border-radius: 10px;
+    background: on ? Theme.card : press.hover ? Theme.card.with-alpha(0.55) : transparent;
+    animate background { duration: Theme.quick; }
+    Rectangle {
+        x: 0px; width: 3px; border-radius: 1.5px;
+        height: root.on ? 20px : 0px;
+        background: Theme.copper;
+        animate height { duration: Theme.quick; easing: ease-out; }
+    }
+    HorizontalLayout {
+        padding-left: 16px; spacing: 13px; alignment: start;
+        Glyph { text: root.glyph; color: root.on ? Theme.copper : Theme.muted; width: 20px; }
+        Text { text: root.text; vertical-alignment: center; color: root.on ? Theme.text : Theme.muted; font-weight: root.on ? 600 : 500; }
+    }
+    press := Press { width: 100%; height: 100%; label: root.text; clicked => { root.clicked(); } }
+}
+
+component TileView inherits Rectangle {
+    in property <Tile> tile;
+    in property <[string]> kinds;
+    callback open;
+    callback pin;
+    callback move(int);
+    border-radius: 14px;
+    border-width: 1px;
+    border-color: press.hover ? Theme.copper : Theme.line;
+    background: press.hover ? Theme.raised : Theme.card;
+    animate background, border-color { duration: Theme.quick; }
+
+    menu := ContextMenuArea {
+        width: 100%; height: 100%;
+        Menu {
+            for kind[i] in root.kinds: MenuItem {
+                title: T.t("Mover a ", "Move to ") + kind;
+                enabled: i != root.tile.kind;
+                activated => { root.move(i); }
+            }
+            MenuItem {
+                title: T.t("Categoría automática", "Automatic category");
+                enabled: root.tile.moved;
+                activated => { root.move(-1); }
+            }
+        }
+        press := Press {
+            width: 100%; height: 100%; radius: 14px;
+            label: root.tile.name;
+            clicked => { root.open(); }
+        }
+    }
+    if root.tile.has-icon: Image {
+        source: root.tile.icon;
+        width: 42px; height: 42px; y: press.hover && Theme.motion ? 15px : 18px;
+        animate y { duration: 160ms; easing: ease-out; }
+    }
+    if !root.tile.has-icon: Rectangle {
+        width: 42px; height: 42px; y: 18px; border-radius: 11px; background: Theme.line;
+        Text { text: root.tile.initial; color: Theme.text; font-size: 18px; font-weight: 600; }
+    }
+    Text {
+        x: 8px; y: 68px; width: parent.width - 16px; height: 36px;
+        text: root.tile.name;
+        color: Theme.text; font-size: 12.5px;
+        horizontal-alignment: center; vertical-alignment: top;
+        wrap: word-wrap; overflow: elide;
+    }
+    star := Press {
+        x: parent.width - 32px; y: 4px; width: 28px; height: 28px; radius: 8px;
+        label: (root.tile.pinned ? T.t("Quitar de favoritos: ", "Remove from favourites: ") : T.t("Añadir a favoritos: ", "Add to favourites: ")) + root.tile.name;
+        opacity: root.tile.pinned || self.hover || self.focused ? 1 : press.hover ? 0.6 : 0;
+        clicked => { root.pin(); }
+        Glyph { width: 100%; height: 100%; font-size: 13px; text: root.tile.pinned ? "\u{e735}" : "\u{e734}"; color: Theme.copper; }
+    }
+}
+
+component Tiles inherits Rectangle {
+    in property <[Tile]> tiles;
+    in property <[string]> kinds;
+    callback open(string);
+    callback pin(string);
+    callback move(string, int);
+    property <length> gap: 10px;
+    property <int> columns: max(1, floor((root.width + gap) / (124px + gap)));
+    property <length> side: (root.width - gap * (columns - 1)) / columns;
+    height: tiles.length == 0 ? 0px : ceil(tiles.length / columns) * (112px + gap) - gap;
+    for tile[i] in root.tiles: TileView {
+        x: mod(i, root.columns) * (root.side + root.gap);
+        y: floor(i / root.columns) * (112px + root.gap);
+        width: root.side; height: 112px;
+        tile: tile;
+        kinds: root.kinds;
+        open => { root.open(tile.id); }
+        pin => { root.pin(tile.id); }
+        move(k) => { root.move(tile.id, k); }
+    }
+}
+
+component RuleView inherits Card {
+    in property <Rule> rule;
+    callback toggle;
+    height: 66px;
+    border-color: press.hover ? Theme.copper : Theme.line;
+    opacity: rule.allowed ? 1 : 0.6;
+    animate border-color { duration: Theme.quick; }
+    // Cuánto pesa frente a lo demás.
+    Rectangle {
+        x: 18px; y: parent.height - 4px; height: 2px; border-radius: 1px;
+        width: (parent.width - 36px) * root.rule.share;
+        background: Theme.patina;
+        animate width { duration: Theme.motion ? 700ms : 0ms; easing: ease-out-quart; }
+    }
+    HorizontalLayout {
+        padding-left: 18px; padding-right: 20px; spacing: 15px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 21px; height: 21px; border-radius: 6px;
+                background: root.rule.on ? Theme.copper : transparent;
+                border-width: root.rule.on ? 0px : 1.5px; border-color: Theme.muted;
+                if root.rule.on: Glyph { text: "\u{e73e}"; color: Theme.on-copper; font-size: 12px; }
+            }
+        }
+        VerticalLayout {
+            alignment: center; horizontal-stretch: 1; spacing: 2px;
+            Text { text: root.rule.title; color: Theme.text; font-weight: 600; overflow: elide; }
+            Text { text: root.rule.about; color: Theme.muted; font-size: 12.5px; overflow: elide; }
+        }
+        VerticalLayout {
+            alignment: center; min-width: 120px; spacing: 2px;
+            Text { text: root.rule.status; color: Theme.text; font-weight: 600; horizontal-alignment: right; }
+            if root.rule.detail != "": Text { text: root.rule.detail; color: root.rule.blocked ? Theme.warn : Theme.muted; font-size: 12.5px; horizontal-alignment: right; }
+        }
+    }
+    press := Press {
+        width: 100%; height: 100%; radius: 14px;
+        enabled: root.rule.allowed;
+        label: root.rule.title + ". " + root.rule.about + " " + root.rule.status;
+        accessible-role: checkbox;
+        accessible-checkable: true;
+        accessible-checked: root.rule.on;
+        clicked => { root.toggle(); }
+    }
+}
+
+export component MainWindow inherits Window {
+    title: "Brisa";
+    icon: @image-url("brisa.svg");
+    preferred-width: 1080px; preferred-height: 720px;
+    min-width: 860px; min-height: 580px;
+    background: Theme.bg;
+    default-font-family: "Segoe UI Variable Text";
+    default-font-size: 14px;
+
+    // 0 inicio, 1 lanzador, 2 limpieza
+    in-out property <int> page: 0;
+    in property <string> version;
+    in property <bool> admin;
+    in property <[string]> kinds;
+
+    in property <[Drive]> drives;
+    in property <[Tile]> favourites;
+    in property <bool> favourites-are-games;
+
+    in property <[Section]> sections;
+    in property <[int]> counts;
+    in-out property <int> filter: -1;
+    in property <string> launch-note;
+    in-out property <string> query <=> search.text;
+
+    in property <[Rule]> rules;
+    in property <string> clean-note;
+    in property <string> found: "";
+    in property <bool> busy;
+    in property <bool> can-clean;
+    in property <[string]> confirm-items;
+    in property <string> confirm-total;
+    in-out property <bool> confirming;
+
+    callback go(int);
+    callback open(string);
+    callback pin(string);
+    callback move(string, int);
+    callback searched();
+    callback open-first();
+    callback filtered(int);
+    callback reload();
+    callback scan();
+    callback toggle(int);
+    callback ask-clean();
+    callback clean();
+    callback switch-theme();
+    callback switch-language();
+    callback elevate();
+
+    init => { Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light; }
+    changed page => { if (page == 1) { search.focus(); } }
+    public function sync-scheme() { Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light; }
+    public function launch-top() { launch-scroll.top(); }
+
+    HorizontalLayout {
+        Rectangle {
+            width: 206px;
+            background: Theme.side;
+            VerticalLayout {
+                padding: 14px; padding-top: 20px; spacing: 4px;
+                HorizontalLayout {
+                    padding-left: 8px; padding-bottom: 20px; spacing: 11px; alignment: start;
+                    Image { source: @image-url("brisa.svg"); width: 30px; height: 30px; }
+                    Text { text: "Brisa"; font-size: 20px; font-weight: 650; color: Theme.text; vertical-alignment: center; }
+                }
+                Nav { text: T.t("Inicio", "Home"); glyph: "\u{e80f}"; on: root.page == 0; clicked => { root.go(0); } }
+                Nav { text: T.t("Lanzador", "Launcher"); glyph: "\u{e8a9}"; on: root.page == 1; clicked => { root.go(1); } }
+                Nav { text: T.t("Limpieza", "Cleaning"); glyph: "\u{ea99}"; on: root.page == 2; clicked => { root.go(2); } }
+                Rectangle { vertical-stretch: 1; }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Button { glyph: Theme.dark ? "\u{e706}" : "\u{e708}"; label: Theme.dark ? T.t("Tema claro", "Light theme") : T.t("Tema oscuro", "Dark theme"); clicked => { root.switch-theme(); } }
+                    Button { horizontal-stretch: 1; text: T.en ? "Español" : "English"; clicked => { root.switch-language(); } }
+                }
+                Text { text: "Brisa " + root.version + (root.admin ? T.t(" · administrador", " · administrator") : ""); color: Theme.muted; font-size: 12px; horizontal-alignment: center; }
+            }
+        }
+
+        Rectangle {
+            // ---------- Inicio ----------
+            if root.page == 0: VerticalLayout {
+                padding: 36px; padding-bottom: 28px; spacing: 18px;
+                property <bool> awake;
+                init => { self.awake = true; }
+                Title { text: T.t("Tu equipo, ligero", "Your PC, lighter"); note: T.t("Sin cuentas, sin anuncios y sin enviar nada a internet.", "No accounts, no ads, and nothing sent to the internet."); }
+                HorizontalLayout {
+                    spacing: 14px;
+                    height: 232px;
+                    for drive[i] in root.drives: Card {
+                        horizontal-stretch: i == 0 ? 3 : 2;
+                        min-width: 150px;
+                        clip: true;
+                        accessible-role: AccessibleRole.text;
+                        accessible-label: drive.name + ". " + drive.free + " " + T.t("libres de", "free of") + " " + drive.total;
+                        Tank { x: 1px; y: 1px; width: parent.width - 2px; height: parent.height - 2px; border-radius: 13px; level: drive.level; awake: awake; }
+                        VerticalLayout {
+                            padding: 22px; alignment: space-between;
+                            HorizontalLayout {
+                                Text { text: drive.name; color: Theme.text; font-weight: 600; }
+                                Text { text: round(drive.level * 100) + T.t(" % en uso", "% used"); color: Theme.text; horizontal-alignment: right; }
+                            }
+                            VerticalLayout {
+                                Text { text: drive.free; color: Theme.text; font-size: i == 0 ? 44px : 28px; font-weight: 650; }
+                                Text { text: T.t("libres de ", "free of ") + drive.total; color: Theme.text; }
+                            }
+                        }
+                    }
+                }
+                Card {
+                    height: 84px;
+                    HorizontalLayout {
+                        padding-left: 22px; padding-right: 22px; spacing: 16px;
+                        VerticalLayout {
+                            alignment: center; horizontal-stretch: 1; spacing: 3px;
+                            Text { text: root.found == "" ? T.t("¿Cuánto espacio puedes recuperar?", "How much space can you get back?") : T.t("Puedes liberar ", "You can free up ") + root.found; color: Theme.text; font-weight: 600; font-size: 16px; }
+                            Text { text: root.busy ? T.t("Buscando archivos temporales y cachés…", "Looking for temporary files and caches…") : T.t("Primero lo ves; no se borra nada sin tu permiso.", "You see it first; nothing is deleted without your say."); color: Theme.muted; overflow: elide; }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            Button {
+                                primary: true; enabled: !root.busy;
+                                text: root.found == "" ? T.t("Analizar", "Scan") : T.t("Ver qué es", "See what it is");
+                                clicked => { if (root.found == "") { root.scan(); } else { root.go(2); } }
+                            }
+                        }
+                    }
+                }
+                if root.favourites.length > 0: VerticalLayout {
+                    spacing: 10px; alignment: start;
+                    Text { text: root.favourites-are-games ? T.t("Tus juegos", "Your games") : T.t("Favoritos", "Favourites"); color: Theme.muted; font-weight: 600; font-size: 13px; }
+                    Rectangle {
+                        height: 112px; clip: true;
+                        Tiles {
+                            y: 0px; width: 100%; tiles: root.favourites; kinds: root.kinds;
+                            open(id) => { root.open(id); } pin(id) => { root.pin(id); } move(id, k) => { root.move(id, k); }
+                        }
+                    }
+                }
+                Rectangle { vertical-stretch: 1; }
+            }
+
+            // ---------- Lanzador ----------
+            VerticalLayout {
+                visible: root.page == 1;
+                padding: 36px; padding-bottom: 0px; padding-right: 22px; spacing: 16px;
+                Title { text: T.t("Lanzador", "Launcher"); note: root.launch-note; }
+                HorizontalLayout {
+                    spacing: 10px; padding-right: 14px;
+                    Rectangle {
+                        height: 40px; horizontal-stretch: 1; border-radius: 10px;
+                        background: Theme.card; border-width: search.has-focus ? 1.5px : 1px;
+                        border-color: search.has-focus ? Theme.copper : Theme.line;
+                        Glyph { x: 14px; text: "\u{e721}"; color: Theme.muted; font-size: 14px; }
+                        if search.text == "": Text { x: 42px; text: T.t("Escribe un nombre y pulsa Intro", "Type a name and press Enter"); color: Theme.muted; vertical-alignment: center; }
+                        search := TextInput {
+                            x: 42px; width: parent.width - 56px; height: 100%;
+                            enabled: root.page == 1;
+                            single-line: true; color: Theme.text; vertical-alignment: center;
+                            selection-background-color: Theme.copper; selection-foreground-color: Theme.on-copper;
+                            accessible-role: text-input;
+                            accessible-label: T.t("Buscar un programa para abrirlo", "Find an app to open it");
+                            edited => { root.searched(); }
+                            accepted => { root.open-first(); }
+                        }
+                    }
+                    Button { glyph: "\u{e72c}"; label: T.t("Actualizar la lista", "Refresh the list"); clicked => { root.reload(); } }
+                }
+                HorizontalLayout {
+                    spacing: 6px; alignment: start;
+                    Filter { text: T.t("Todos", "All"); on: root.filter == -1; clicked => { root.filtered(-1); } }
+                    for kind[i] in root.kinds: Filter { text: kind; count: root.counts[i]; on: root.filter == i; clicked => { root.filtered(i); } }
+                }
+                launch-scroll := Scroll {
+                    vertical-stretch: 1;
+                    content: list.preferred-height + 28px;
+                    list := VerticalLayout {
+                        alignment: start; spacing: 20px; width: 100%;
+                        for section in root.sections: VerticalLayout {
+                            spacing: 10px;
+                            if section.title != "": Text { text: section.title; color: Theme.muted; font-weight: 600; font-size: 13px; }
+                            Tiles {
+                                tiles: section.tiles; kinds: root.kinds;
+                                open(id) => { root.open(id); } pin(id) => { root.pin(id); } move(id, k) => { root.move(id, k); }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ---------- Limpieza ----------
+            if root.page == 2: VerticalLayout {
+                padding: 36px; padding-bottom: 24px; padding-right: 22px; spacing: 16px;
+                Title { text: T.t("Limpieza", "Cleaning"); note: T.t("Marca lo que quieres borrar. Tus documentos, contraseñas y sesiones no se tocan.", "Tick what you want to delete. Your documents, passwords and sessions are left alone."); }
+                Scroll {
+                    vertical-stretch: 1;
+                    content: rows.preferred-height + 10px;
+                    rows := VerticalLayout {
+                        alignment: start; spacing: 7px; width: 100%;
+                        for rule in root.rules: VerticalLayout {
+                            spacing: 9px;
+                            if rule.group != "": Text { text: rule.group; color: Theme.muted; font-weight: 600; font-size: 13px; height: 26px; vertical-alignment: bottom; }
+                            RuleView { rule: rule; toggle => { root.toggle(rule.index); } }
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    padding-right: 14px;
+                    Card {
+                        height: 68px;
+                        HorizontalLayout {
+                            padding-left: 20px; padding-right: 14px; spacing: 10px;
+                            Text { text: root.clean-note; color: Theme.text; vertical-alignment: center; horizontal-stretch: 1; wrap: word-wrap; }
+                            VerticalLayout {
+                                alignment: center;
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    if !root.admin: Button { glyph: "\u{ea18}"; text: T.t("Como administrador", "As administrator"); clicked => { root.elevate(); } }
+                                    Button { text: T.t("Analizar", "Scan"); enabled: !root.busy; clicked => { root.scan(); } }
+                                    Button { primary: true; text: T.t("Limpiar", "Clean"); enabled: root.can-clean && !root.busy; clicked => { root.ask-clean(); } }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ---------- Confirmación ----------
+    if root.confirming: Rectangle {
+        background: #000000.with-alpha(0.55);
+        TouchArea { }
+        FocusScope {
+            init => { self.focus(); }
+            key-pressed(e) => { if (e.text == Key.Escape) { root.confirming = false; } return e.text == Key.Escape ? accept : reject; }
+        }
+        Card {
+            width: 440px; height: dialog.preferred-height;
+            accessible-role: groupbox;
+            accessible-label: T.t("Confirmar limpieza", "Confirm cleaning");
+            dialog := VerticalLayout {
+                padding: 26px; spacing: 14px;
+                Text { text: T.t("¿Borrar ", "Delete ") + root.confirm-total + "?"; font-size: 20px; font-weight: 650; color: Theme.text; }
+                VerticalLayout {
+                    spacing: 5px;
+                    for item in root.confirm-items: Text { text: "•  " + item; color: Theme.text; overflow: elide; }
+                }
+                Text { text: T.t("Se borra de forma permanente, sin pasar por la papelera.", "It is deleted for good, without going to the Recycle Bin."); color: Theme.warn; wrap: word-wrap; }
+                HorizontalLayout {
+                    spacing: 10px; alignment: end; padding-top: 6px;
+                    Button { text: T.t("Cancelar", "Cancel"); clicked => { root.confirming = false; } }
+                    Button { primary: true; text: T.t("Borrar", "Delete"); clicked => { root.confirming = false; root.clean(); } }
+                }
+            }
+        }
+    }
+}

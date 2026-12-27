@@ -1,0 +1,193 @@
+import { Theme } from "theme.slint";
+
+export component Glyph inherits Text {
+    font-family: Theme.icons;
+    font-size: 16px;
+    color: Theme.text;
+    vertical-alignment: center;
+    horizontal-alignment: center;
+    accessible-role: none;
+}
+
+// Zona pulsable con teclado, ratón y lector de pantalla. Todos los botones parten de aquí.
+export component Press {
+    in property <string> label;
+    in property <bool> enabled: true;
+    in property <length> radius: 10px;
+    out property <bool> hover: touch.has-hover && enabled;
+    out property <bool> down: touch.pressed && enabled;
+    out property <bool> focused: keys.has-focus;
+    callback clicked;
+
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if (root.enabled) { root.clicked(); } }
+
+    keys := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: false;
+        key-pressed(e) => {
+            if (e.text == Key.Return || e.text == " ") {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+    Rectangle {
+        x: -3px; y: -3px;
+        width: root.width + 6px; height: root.height + 6px;
+        border-radius: root.radius + 3px;
+        border-width: keys.has-focus ? 2px : 0px;
+        border-color: Theme.copper;
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    @children
+}
+
+export component Button inherits Rectangle {
+    in property <string> text;
+    in property <string> glyph;
+    in property <bool> primary;
+    in property <bool> enabled: true;
+    in property <string> label: text;
+    callback clicked;
+
+    height: 40px;
+    min-width: box.preferred-width;
+    horizontal-stretch: 0;
+    border-radius: 10px;
+    background: primary ? Theme.copper : press.hover ? Theme.raised : Theme.card;
+    border-width: primary ? 0px : 1px;
+    border-color: press.hover ? Theme.copper : Theme.line;
+    opacity: enabled ? (press.down ? 0.8 : 1) : 0.45;
+    animate background, border-color, opacity { duration: Theme.quick; }
+
+    box := HorizontalLayout {
+        padding-left: root.text == "" ? 12px : 18px;
+        padding-right: self.padding-left;
+        spacing: 9px;
+        alignment: center;
+        if root.glyph != "": Glyph { text: root.glyph; color: root.primary ? Theme.on-copper : Theme.copper; font-size: 15px; }
+        if root.text != "": Text {
+            text: root.text;
+            color: root.primary ? Theme.on-copper : Theme.text;
+            font-weight: root.primary ? 600 : 500;
+            vertical-alignment: center;
+        }
+    }
+    press := Press { width: 100%; height: 100%; label: root.label; enabled: root.enabled; clicked => { root.clicked(); } }
+}
+
+export component Card inherits Rectangle {
+    background: Theme.card;
+    border-radius: 14px;
+    border-width: 1px;
+    border-color: Theme.line;
+}
+
+export component Title inherits VerticalLayout {
+    in property <string> text;
+    in property <string> note;
+    spacing: 4px;
+    alignment: start;
+    Text { text: root.text; font-size: 27px; font-weight: 650; color: Theme.text; accessible-role: AccessibleRole.text; }
+    Text { text: root.note; color: Theme.muted; wrap: word-wrap; }
+}
+
+// Barra de desplazamiento fina, que solo aparece si hace falta.
+export component Scroll inherits Rectangle {
+    in property <length> content: 0px;
+    in-out property <length> offset <=> flick.content-y;
+    property <length> room: max(0px, content - root.height);
+    clip: true;
+    public function top() { flick.content-y = 0px; }
+    flick := Flickable {
+        x: 0px; y: 0px;
+        width: root.width - 14px;
+        height: 100%;
+        content-width: self.width;
+        content-height: max(root.content, root.height);
+        @children
+    }
+    if root.room > 0px: Rectangle {
+        x: root.width - 7px;
+        width: 5px;
+        height: max(36px, root.height * (root.height / max(1px, root.content)));
+        y: (root.height - self.height) * min(1, max(0, -flick.content-y / root.room));
+        border-radius: 2.5px;
+        background: drag.has-hover || drag.pressed ? Theme.muted : Theme.line;
+        drag := TouchArea {
+            x: -6px; width: 17px;
+            property <length> start;
+            pointer-event(e) => { if (e.kind == PointerEventKind.down) { self.start = flick.content-y; } }
+            moved => {
+                flick.content-y = -min(root.room, max(0px, -flick.content-y + (self.mouse-y - self.pressed-y) * (root.room / max(1px, root.height - parent.height))));
+            }
+        }
+    }
+}
+
+export component Filter inherits Rectangle {
+    in property <string> text;
+    in property <int> count: -1;
+    in property <bool> on;
+    callback clicked;
+    height: 34px;
+    border-radius: 9px;
+    background: on ? Theme.copper : press.hover ? Theme.raised : transparent;
+    animate background { duration: Theme.quick; }
+    HorizontalLayout {
+        padding-left: 14px; padding-right: 14px; spacing: 8px;
+        Text { text: root.text; vertical-alignment: center; font-weight: root.on ? 600 : 500; color: root.on ? Theme.on-copper : Theme.text; }
+        if root.count >= 0: Text { text: root.count; vertical-alignment: center; font-size: 12px; color: root.on ? Theme.on-copper : Theme.muted; }
+    }
+    press := Press { width: 100%; height: 100%; radius: 9px; label: root.count >= 0 ? root.text + ", " + root.count : root.text; clicked => { root.clicked(); } }
+}
+
+component Wave inherits Path {
+    // Tres ondas iguales: al avanzar una, el dibujo vuelve a coincidir.
+    property <float> u: self.width / 6px;
+    property <float> a: 9;
+    viewbox-width: self.width / 1px;
+    viewbox-height: self.height / 1px;
+    MoveTo { x: 0; y: root.a; }
+    CubicTo { x: root.u * 1; y: root.a; control-1-x: root.u * 0.36; control-1-y: 0; control-2-x: root.u * 0.64; control-2-y: 0; }
+    CubicTo { x: root.u * 2; y: root.a; control-1-x: root.u * 1.36; control-1-y: root.a * 2; control-2-x: root.u * 1.64; control-2-y: root.a * 2; }
+    CubicTo { x: root.u * 3; y: root.a; control-1-x: root.u * 2.36; control-1-y: 0; control-2-x: root.u * 2.64; control-2-y: 0; }
+    CubicTo { x: root.u * 4; y: root.a; control-1-x: root.u * 3.36; control-1-y: root.a * 2; control-2-x: root.u * 3.64; control-2-y: root.a * 2; }
+    CubicTo { x: root.u * 5; y: root.a; control-1-x: root.u * 4.36; control-1-y: 0; control-2-x: root.u * 4.64; control-2-y: 0; }
+    CubicTo { x: root.u * 6; y: root.a; control-1-x: root.u * 5.36; control-1-y: root.a * 2; control-2-x: root.u * 5.64; control-2-y: root.a * 2; }
+    LineTo { x: root.u * 6; y: root.height / 1px; }
+    LineTo { x: 0; y: root.height / 1px; }
+    Close { }
+}
+
+// El espacio usado de una unidad, como el nivel del agua. La ola avanza al entrar y se detiene sola.
+export component Tank inherits Rectangle {
+    in property <float> level;
+    in property <bool> awake;
+    property <float> phase: awake ? 1 : 0;
+    property <float> shown: awake ? level : 0;
+    animate phase { duration: Theme.motion ? 5200ms : 0ms; easing: ease-out-quart; }
+    animate shown { duration: Theme.motion ? 1500ms : 0ms; easing: ease-out-quart; }
+    clip: true;
+
+    Wave {
+        width: root.width * 3; height: root.height;
+        x: -root.width * (1.6 - root.phase * 1.2);
+        y: root.height * (1 - root.shown) - root.height * 7%;
+        fill: Theme.patina.with-alpha(Theme.dark ? 0.16 : 0.18);
+    }
+    Wave {
+        width: root.width * 3; height: root.height;
+        x: -root.width * (0.2 + root.phase * 1.5);
+        y: root.height * (1 - root.shown) - root.height * 4%;
+        fill: Theme.patina.with-alpha(Theme.dark ? 0.30 : 0.32);
+    }
+}
