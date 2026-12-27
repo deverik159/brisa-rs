@@ -289,7 +289,7 @@ pub fn state(id: &Id) -> Result<bool> {
     }
 }
 
-fn find_task(path: &str) -> Result<IRegisteredTask> {
+pub fn find_task(path: &str) -> Result<IRegisteredTask> {
     unsafe { scheduler()?.GetFolder(&BSTR::from(r"\"))?.GetTask(&BSTR::from(path)) }
 }
 

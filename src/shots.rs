@@ -2,7 +2,7 @@
 //! Solo borra y desinstala lo que él mismo crea, y usa una carpeta de ajustes propia.
 //! `brisa <carpeta>` recorre lo principal; con `restos` o `arranque` detrás, solo esa página.
 
-use crate::{MainWindow, app, clean, leftovers};
+use crate::{MainWindow, app, clean, leftovers, originals::sandbox};
 use slint::{ComponentHandle, LogicalSize, Model, PhysicalPosition, Timer, TimerMode};
 use std::{cell::RefCell, collections::VecDeque, fs, path::{Path, PathBuf}, rc::Rc, time::{Duration, Instant}};
 
@@ -33,6 +33,8 @@ pub fn run() -> Result<(), slint::PlatformError> {
     let _ = fs::remove_dir_all(&home);
     fs::create_dir_all(&home).unwrap();
     fs::write(home.join("settings.txt"), "dark=true\nlang=es").unwrap();
+    // Estas páginas cambian ajustes de Windows: aquí, solo en una rama inventada del registro.
+    let _branch = ["privacidad", "aspecto"].contains(&part.as_str()).then(sandbox::Branch::for_all);
     let start = Instant::now();
     let ui = app::build(home.clone())?;
     ui.window().set_position(PhysicalPosition::new(-6000, 0));
@@ -41,6 +43,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
 
     match part.as_str() {
         "restos" => return play(&ui, dir, uninstall_steps(&Rc::new(Fake::new()))),
+        "privacidad" => return play(&ui, dir, privacy_steps(home)),
         "arranque" => return play(&ui, dir, startup_steps()),
         _ => {}
     }
@@ -296,6 +299,35 @@ fn startup_steps() -> VecDeque<Step> {
         ui.invoke_switch_language();
         ui.window().set_size(LogicalSize::new(860.0, 580.0));
     }, |_, _| false);
+    steps
+}
+
+fn privacy_steps(home: PathBuf) -> VecDeque<Step> {
+    let mut steps: VecDeque<Step> = VecDeque::new();
+    let mut step = |name, wait, act: Act, until: fn(&MainWindow) -> bool| steps.push_back((name, wait, act, Some(Box::new(until))));
+    fn on(ui: &MainWindow) -> usize {
+        ui.get_protections().iter().filter(|p| p.on).count()
+    }
+    step("", 5000, Box::new(|ui| ui.invoke_go(5)), |ui| ui.get_protections().row_count() == 14);
+    step("privacidad", 5000, Box::new(|ui| { check(on(ui) == 0, "lee los ajustes"); ui.invoke_switch_protection("adid".into()) }), |ui| !ui.get_protecting());
+    let h = home.clone();
+    step("privacidad-todo", 400, Box::new(move |ui| {
+        check(on(ui) == 1 && fs::read_to_string(h.join("originals-privacy.txt")).unwrap().contains("AdvertisingInfo|Enabled\tabsent"), "activa uno y guarda cómo estaba");
+        ui.invoke_protect_all();
+        check(ui.get_asking() && ui.get_question().title == "¿Activar 13 protecciones?", "pregunta antes de activar todas");
+    }), |_| false);
+    step("", 5000, Box::new(|ui| { ui.invoke_answer(true) }), |ui| !ui.get_protecting() && ui.get_asking());
+    step("", 5000, Box::new(|ui| {
+        check(on(ui) == 14 && !ui.get_can_protect(), "activa todas");
+        ui.invoke_answer(true);
+        ui.invoke_switch_protection("edge".into());
+    }), |ui| !ui.get_protecting());
+    step("privacidad-claro", 700, Box::new(move |ui| {
+        check(on(ui) == 13 && !fs::read_to_string(home.join("originals-privacy.txt")).unwrap().contains("Edge"), "deshace una y deja las demás");
+        ui.invoke_switch_theme();
+        ui.invoke_switch_language();
+        ui.window().set_size(LogicalSize::new(860.0, 580.0));
+    }), |_| false);
     steps
 }
 

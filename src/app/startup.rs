@@ -6,10 +6,7 @@ use crate::{
     startup::{self, Id, Item},
 };
 use std::collections::HashMap;
-use windows::{Win32::Foundation::E_ACCESSDENIED, core::HRESULT};
-
-/// La persona dijo que no al permiso de administrador.
-const CANCELLED: HRESULT = HRESULT(0x8007_04C7_u32 as i32);
+use windows::Win32::Foundation::E_ACCESSDENIED;
 
 #[derive(Default)]
 pub struct Startup {
@@ -116,7 +113,7 @@ fn finished(state: &Shared, ui: &MainWindow, id: &Id, wanted: bool, error: Optio
         name = i.name.clone();
     }
     s.show_startup();
-    if now != Some(wanted) && !error.as_ref().is_some_and(|e| e.code() == CANCELLED) {
+    if now != Some(wanted) && !error.as_ref().is_some_and(|e| e.code() == sys::CANCELLED) {
         let why = error.map_or(l.pick("Windows no aceptó el cambio.", "Windows didn't accept the change.").to_string(), |e| e.message());
         s.tell(format!("{} {name}", if wanted { l.pick("No se pudo encender", "Couldn't turn on") } else { l.pick("No se pudo apagar", "Couldn't turn off") }), why, vec![]);
     }

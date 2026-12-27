@@ -16,6 +16,7 @@ const APPS: ((&str, &str), (&str, &str)) = (("programa", "app"), ("programas", "
 /// Lo que se hará si la persona dice que sí.
 enum Ask {
     Clean,
+    Protect,
     Uninstall(Box<crate::programs::Program>),
     /// Mientras se espera a un desinstalador; decir que no deja de esperar.
     Waiting(Arc<AtomicBool>),
@@ -38,6 +39,7 @@ struct State {
     uninstaller: uninstall::Uninstaller,
     opened_programs: bool,
     startup: startup::Startup,
+    privacy: privacy::Privacy,
 }
 
 type Shared = Rc<RefCell<State>>;
@@ -71,6 +73,7 @@ macro_rules! put {
     }};
 }
 
+mod privacy;
 mod startup;
 mod uninstall;
 
@@ -273,6 +276,7 @@ impl State {
         self.show_programs();
         self.show_left();
         self.show_startup();
+        self.show_privacy();
         paint_frame(&ui);
     }
 
@@ -478,7 +482,7 @@ pub fn build(home: PathBuf) -> Result<MainWindow, slint::PlatformError> {
     let mut s = State {
         ui: ui.as_weak(), home, lang: if sys::speaks_spanish() { Lang::Es } else { Lang::En }, dark: true,
         apps: Vec::new(), icons: Vec::new(), loaded: false, loading: false, rules: clean::catalogue(), scanned: false, note: None,
-        pending: None, uninstaller: Default::default(), opened_programs: false, startup: Default::default(),
+        pending: None, uninstaller: Default::default(), opened_programs: false, startup: Default::default(), privacy: Default::default(),
     };
     for line in s.lines("settings.txt") {
         match line.trim() {
@@ -520,6 +524,9 @@ pub fn build(home: PathBuf) -> Result<MainWindow, slint::PlatformError> {
         if page == 4 {
             startup::load(&s);
         }
+        if page == 5 {
+            privacy::load(&s);
+        }
     });
     on!(on_open, |s, id| { let i = s.borrow().position(&id); if let Some(i) = i { s.borrow_mut().open(i) } });
     on!(on_open_first, |s| {
@@ -556,6 +563,7 @@ pub fn build(home: PathBuf) -> Result<MainWindow, slint::PlatformError> {
         let pending = s.borrow_mut().pending.take();
         match pending {
             Some(Ask::Clean) if yes => clean(&s),
+            Some(Ask::Protect) if yes => privacy::all(&s),
             Some(Ask::Uninstall(p)) if yes => uninstall::uninstall(&s, *p),
             Some(Ask::Waiting(stop)) => stop.store(true, Ordering::Relaxed),
             _ => {}
@@ -571,6 +579,8 @@ pub fn build(home: PathBuf) -> Result<MainWindow, slint::PlatformError> {
     on!(on_left_reveal, |_s, path| { let _ = crate::leftovers::reveal(&path); });
     on!(on_left_recycle, |s| uninstall::recycle(&s));
     on!(on_left_close, |s| uninstall::close(&s));
+    on!(on_switch_protection, |s, id| privacy::switch(&s, &id));
+    on!(on_protect_all, |s| privacy::ask_all(&s));
     on!(on_reload_startup, |s| startup::load(&s));
     on!(on_switch_starter, |s, id| startup::switch(&s, &id));
     on!(on_reveal_starter, |s, id| startup::reveal(&s, &id));

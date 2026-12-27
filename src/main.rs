@@ -4,6 +4,8 @@ mod app;
 mod clean;
 mod launch;
 mod leftovers;
+mod originals;
+mod privacy;
 mod programs;
 #[cfg(feature = "shots")]
 mod shots;
@@ -29,6 +31,12 @@ fn main() -> Result<(), slint::PlatformError> {
         // Quien lo pidió comprueba después cómo quedó.
         let _ = startup::helper(on, id);
         return Ok(());
+    }
+    // Y para los ajustes de privacidad de todo el equipo.
+    if let [_, flag, what] = args.as_slice()
+        && flag == privacy::HELPER
+    {
+        std::process::exit(i32::from(!privacy::helper(what)));
     }
     #[cfg(feature = "shots")]
     return if std::env::args().nth(1).as_deref() == Some("icon") { shots::icon(); Ok(()) } else { shots::run() };

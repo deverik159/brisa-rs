@@ -3,22 +3,23 @@
 use std::{path::PathBuf, sync::OnceLock, time::{Duration, Instant}};
 use windows::{
     Win32::{
-        Foundation::{CloseHandle, HANDLE, HWND, PROPERTYKEY, WAIT_TIMEOUT},
+        Foundation::{CloseHandle, HANDLE, HLOCAL, HWND, LocalFree, PROPERTYKEY, WAIT_TIMEOUT},
         Globalization::GetUserDefaultUILanguage,
         Graphics::Dwm::{DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute},
+        Security::{Authorization::ConvertSidToStringSidW, GetTokenInformation, TOKEN_QUERY, TOKEN_USER, TokenUser},
         Storage::FileSystem::{GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives, GetLongPathNameW},
         System::{
             Com::{CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, IPersistFile, STGM_READ},
             Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS},
             Services::*,
-            Threading::{INFINITE, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW, WaitForSingleObject},
+            Threading::{GetCurrentProcess, GetExitCodeProcess, INFINITE, OpenProcessToken, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW, WaitForSingleObject},
         },
         UI::{
             Shell::*,
             WindowsAndMessaging::{SPI_GETCLIENTAREAANIMATION, SW_SHOWNORMAL, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW},
         },
     },
-    core::{GUID, HSTRING, Interface, PCWSTR, PWSTR, Result, w},
+    core::{GUID, HRESULT, HSTRING, Interface, PCWSTR, PWSTR, Result, w},
 };
 
 pub struct Folders {
@@ -88,6 +89,24 @@ pub fn folders() -> &'static Folders {
 pub fn is_admin() -> bool {
     static A: OnceLock<bool> = OnceLock::new();
     *A.get_or_init(|| unsafe { IsUserAnAdmin() }.as_bool())
+}
+
+/// El identificador de la cuenta que usa Brisa.
+pub fn account() -> Result<String> {
+    unsafe {
+        let mut token = HANDLE::default();
+        OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token)?;
+        // Alineado para la estructura que escribe Windows al principio.
+        let (mut buffer, mut n) = ([0u64; 32], 0);
+        let read = GetTokenInformation(token, TokenUser, Some(buffer.as_mut_ptr() as _), size_of_val(&buffer) as u32, &mut n);
+        let _ = CloseHandle(token);
+        read?;
+        let mut text = PWSTR::null();
+        ConvertSidToStringSidW((*(buffer.as_ptr() as *const TOKEN_USER)).User.Sid, &mut text)?;
+        let s = text.to_string();
+        LocalFree(Some(HLOCAL(text.0 as _)));
+        Ok(s?)
+    }
 }
 
 pub fn speaks_spanish() -> bool {
@@ -306,6 +325,10 @@ impl Process {
     pub fn wait(&self) {
         unsafe { WaitForSingleObject(self.0, INFINITE) };
     }
+    pub fn code(&self) -> Option<u32> {
+        let mut code = 0;
+        unsafe { GetExitCodeProcess(self.0, &mut code) }.ok().map(|()| code)
+    }
 }
 impl Drop for Process {
     fn drop(&mut self) {
@@ -332,6 +355,9 @@ pub fn start(file: &str, args: &str, verb: PCWSTR) -> Result<Option<Process>> {
     unsafe { ShellExecuteExW(&mut i) }?;
     Ok(if i.hProcess.is_invalid() { None } else { Some(Process(i.hProcess)) })
 }
+
+/// La persona dijo que no al permiso de administrador.
+pub const CANCELLED: HRESULT = HRESULT(0x8007_04C7_u32 as i32);
 
 /// Abre otra copia con permisos de administrador; Windows pide la confirmación.
 pub fn relaunch_as_admin() -> bool {
