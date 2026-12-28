@@ -54,6 +54,7 @@ struct State {
     looks: look::Looks,
     shop: shop::Shop,
     updates: updates::Updates,
+    perf: perf::Perf,
 }
 
 type Shared = Rc<RefCell<State>>;
@@ -88,6 +89,7 @@ macro_rules! put {
 }
 
 mod look;
+mod perf;
 mod privacy;
 mod shop;
 mod startup;
@@ -297,6 +299,7 @@ impl State {
         self.show_look();
         self.show_shop();
         self.show_updates();
+        self.show_perf();
         paint_frame(&ui);
     }
 
@@ -529,7 +532,7 @@ pub fn build(home: PathBuf) -> Result<MainWindow, slint::PlatformError> {
     let mut s = State {
         ui: ui.as_weak(), home, lang: if sys::speaks_spanish() { Lang::Es } else { Lang::En }, dark: true,
         apps: Vec::new(), icons: Vec::new(), loaded: false, loading: false, rules: clean::catalogue(), scanned: false, note: None,
-        pending: None, uninstaller: Default::default(), opened_programs: false, startup: Default::default(), privacy: Default::default(), looks: Default::default(), shop: Default::default(), updates: Default::default(),
+        pending: None, uninstaller: Default::default(), opened_programs: false, startup: Default::default(), privacy: Default::default(), looks: Default::default(), shop: Default::default(), updates: Default::default(), perf: Default::default(),
     };
     for line in s.lines("settings.txt") {
         match line.trim() {
@@ -557,6 +560,7 @@ pub fn build(home: PathBuf) -> Result<MainWindow, slint::PlatformError> {
             ui.$event(move |$($a),*| { $body });
         }};
     }
+    ui.on_stretch(|line, w, h| perf::stretch(&line, w, h).into());
     on!(on_go, |s, page| {
         let ui = s.borrow().ui();
         ui.set_page(page);
@@ -586,6 +590,9 @@ pub fn build(home: PathBuf) -> Result<MainWindow, slint::PlatformError> {
         }
         if page == 9 {
             updates::find_keyboard(&s);
+        }
+        if page == 10 {
+            perf::start(&s);
         }
     });
     on!(on_open, |s, id| { let i = s.borrow().position(&id); if let Some(i) = i { s.borrow_mut().open(i) } });

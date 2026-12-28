@@ -226,10 +226,12 @@ component Wave inherits Path {
 export component Tank inherits Rectangle {
     in property <float> level;
     in property <bool> awake;
+    // Lo que tarda en llegar a un nivel nuevo.
+    in property <duration> pace: 1500ms;
     property <float> phase: awake ? 1 : 0;
     property <float> shown: awake ? level : 0;
     animate phase { duration: Theme.motion ? 5200ms : 0ms; easing: ease-out-quart; }
-    animate shown { duration: Theme.motion ? 1500ms : 0ms; easing: ease-out-quart; }
+    animate shown { duration: Theme.motion ? root.pace : 0ms; easing: ease-out-quart; }
     clip: true;
 
     Wave {

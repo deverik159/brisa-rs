@@ -12,6 +12,7 @@
 - **Personalise.** Wallpapers, pointers, icons and colours. Bring your own sets, and get back what you had with one button.
 - **Store.** Free, openly licensed wallpapers, pointers and icons, each downloaded from its author's page with its author and licence shown.
 - **Updates.** New versions of your apps through winget, the Windows package manager. Update one or all of them.
+- **Performance.** Processor, memory, graphics and disk use, with a one-minute chart, plus disk and NVIDIA graphics temperatures. It only reads: no drivers, no fan control, and it stops when you leave the page.
 - **Keyboard.** Recognises an AULA MINI 60 HE PRO and opens the maker's official configurator. Brisa never sends commands to the keyboard.
 - **Private.** No accounts, no ads, no telemetry. See [when it uses the internet](#when-brisa-uses-the-internet).
 - **One file.** No installer. English and Spanish, light and dark, keyboard and screen reader support. It respects the Windows setting that turns animations off.
@@ -41,6 +42,14 @@ The rules are all in [`src/clean.rs`](src/clean.rs), with their tests.
 - If something needs administrator rights, Windows asks once, and only for that step.
 
 These rules are in [`src/leftovers.rs`](src/leftovers.rs) and [`src/traces.rs`](src/traces.rs), with their tests.
+
+## What the performance page reads
+
+- Use comes from Windows. Disk temperatures come from the disks themselves, and graphics data from the library that NVIDIA's driver installs. Other graphics cards are not shown yet.
+- There is no processor temperature: Windows only gives it to apps that install a low-level driver, and Brisa doesn't.
+- Nothing is saved or sent.
+
+The code is in [`src/perf.rs`](src/perf.rs).
 
 ## When Brisa uses the internet
 

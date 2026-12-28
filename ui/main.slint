@@ -14,6 +14,8 @@ export struct Program { id: string, name: string, about: string, size: string, i
 export struct Starter { id: string, name: string, about: string, initial: string, icon: image, has-icon: bool, on: bool, locked: bool, warn: bool, shield: bool, can-show: bool }
 export struct Setting { id: string, group: string, name: string, about: string, on: bool, shield: bool, warn: bool }
 export struct Fresh { id: string, name: string, about: string, initial: string, icon: image, has-icon: bool, working: bool }
+export struct Gauge { name: string, value: string, about: string, level: float }
+export struct Heat { name: string, value: string, about: string, hot: bool }
 export struct Question { title: string, text: string, warning: string, ok: string, cancel: string }
 
 component Nav inherits Rectangle {
@@ -21,7 +23,7 @@ component Nav inherits Rectangle {
     in property <string> glyph;
     in property <bool> on;
     callback clicked;
-    height: 39px;
+    height: 36px;
     border-radius: 10px;
     background: on ? Theme.card : press.hover ? Theme.card.with-alpha(0.55) : transparent;
     animate background { duration: Theme.quick; }
@@ -390,7 +392,7 @@ export component MainWindow inherits Window {
     default-font-family: "Segoe UI Variable Text";
     default-font-size: 14px;
 
-    // 0 inicio, 1 lanzador, 2 limpieza, 3 desinstalar, 4 arranque, 5 privacidad, 6 personalizar, 7 tienda, 8 actualizaciones, 9 teclado
+    // 0 inicio, 1 lanzador, 2 limpieza, 3 desinstalar, 4 arranque, 5 privacidad, 6 personalizar, 7 tienda, 8 actualizaciones, 9 teclado, 10 rendimiento
     in-out property <int> page: 0;
     in property <string> version;
     in property <bool> admin;
@@ -464,6 +466,12 @@ export component MainWindow inherits Window {
     in property <bool> updating;
     in property <bool> updating-many;
     in property <bool> stopping;
+
+    in property <[Gauge]> gauges;
+    in property <[Heat]> heats;
+    in property <string> cpu-line;
+    in property <string> gpu-line;
+    pure callback stretch(string, float, float) -> string;
 
     // Vacío si no está conectado.
     in property <string> keyboard;
@@ -541,6 +549,7 @@ export component MainWindow inherits Window {
                     Text { text: "Brisa"; font-size: 20px; font-weight: 650; color: Theme.text; vertical-alignment: center; }
                 }
                 Nav { text: T.t("Inicio", "Home"); glyph: "\u{e80f}"; on: root.page == 0; clicked => { root.go(0); } }
+                Nav { text: T.t("Rendimiento", "Performance"); glyph: "\u{e9d9}"; on: root.page == 10; clicked => { root.go(10); } }
                 Nav { text: T.t("Lanzador", "Launcher"); glyph: "\u{e8a9}"; on: root.page == 1; clicked => { root.go(1); } }
                 Nav { text: T.t("Limpieza", "Cleaning"); glyph: "\u{ea99}"; on: root.page == 2; clicked => { root.go(2); } }
                 Nav { text: T.t("Desinstalar", "Uninstall"); glyph: "\u{e74d}"; on: root.page == 3; clicked => { root.go(3); } }
@@ -900,6 +909,78 @@ export component MainWindow inherits Window {
                     fresh := VerticalLayout {
                         alignment: start; spacing: 7px; width: 100%;
                         for item in root.updates: FreshView { item: item; enabled: !root.updating && !root.checking; update => { root.update-app(item.id); } }
+                    }
+                }
+            }
+
+            // ---------- Rendimiento ----------
+            if root.page == 10: VerticalLayout {
+                padding: 36px; padding-bottom: 0px; padding-right: 22px; spacing: 16px;
+                property <bool> awake;
+                init => { self.awake = true; }
+                Title { text: T.t("Rendimiento", "Performance"); note: T.t("Solo mira: Brisa no cambia ventiladores ni velocidades.", "It only looks: Brisa doesn't change fans or speeds."); }
+                Scroll {
+                    vertical-stretch: 1;
+                    content: panel.preferred-height + 24px;
+                    panel := VerticalLayout {
+                        y: 0px; width: 100%; alignment: start; spacing: 12px;
+                        HorizontalLayout {
+                            height: 168px; spacing: 12px;
+                            for item in root.gauges: Card {
+                                horizontal-stretch: 1; min-width: 120px; preferred-width: 100px; clip: true;
+                                accessible-role: AccessibleRole.text;
+                                accessible-label: item.name + ": " + item.value + ". " + item.about;
+                                Tank { x: 1px; y: 1px; width: parent.width - 2px; height: parent.height - 2px; border-radius: 13px; level: item.level * 0.92; awake: awake; pace: 350ms; }
+                                VerticalLayout {
+                                    padding: 18px; alignment: space-between;
+                                    Text { text: item.name; color: Theme.text; font-weight: 600; }
+                                    VerticalLayout {
+                                        Text { text: item.value; color: Theme.text; font-size: 34px; font-weight: 650; }
+                                        Text { text: item.about; color: Theme.text; font-size: 12.5px; overflow: elide; }
+                                    }
+                                }
+                            }
+                        }
+                        Card {
+                            height: 122px;
+                            VerticalLayout {
+                                padding: 16px; padding-top: 12px; spacing: 8px;
+                                HorizontalLayout {
+                                    spacing: 16px;
+                                    Text { horizontal-stretch: 1; text: T.t("Último minuto", "Last minute"); color: Theme.text; font-weight: 600; }
+                                    for line in [{ n: T.t("Procesador", "Processor"), c: Theme.copper, on: true }, { n: T.t("Gráfica", "Graphics"), c: Theme.patina, on: root.gpu-line != "" }]: HorizontalLayout {
+                                        spacing: 7px; visible: line.on; max-width: self.preferred-width;
+                                        VerticalLayout { alignment: center; Rectangle { width: 14px; height: 3px; border-radius: 1.5px; background: line.c; } }
+                                        Text { text: line.n; color: Theme.muted; font-size: 12.5px; vertical-alignment: center; }
+                                    }
+                                }
+                                graph := Rectangle {
+                                    vertical-stretch: 1; clip: true;
+                                    for i in 3: Rectangle { x: 0px; y: (parent.height - 1px) * i / 2; width: 100%; height: 1px; background: Theme.line; }
+                                    for line in [{ d: root.gpu-line, c: Theme.patina }, { d: root.cpu-line, c: Theme.copper }]: Path {
+                                        width: 100%; height: 100%; viewbox-width: self.width / 1px - 2; viewbox-height: self.height / 1px - 2; // Slint ya descuenta el grosor.
+                                        commands: root.stretch(line.d, self.width / 1px - 2, self.height / 1px - 2); stroke: line.c; stroke-width: 2px;
+                                    }
+                                }
+                            }
+                        }
+                        Text { text: T.t("Temperaturas", "Temperatures"); color: Theme.muted; font-weight: 600; font-size: 13px; }
+                        for item in root.heats: Card {
+                            height: 58px;
+                            border-color: item.hot ? Theme.warn : Theme.line;
+                            accessible-role: AccessibleRole.text;
+                            accessible-label: item.name + ": " + item.value + ". " + item.about + (item.hot ? T.t(". Está caliente", ". It is hot") : "");
+                            HorizontalLayout {
+                                padding-left: 18px; padding-right: 18px; spacing: 14px;
+                                VerticalLayout {
+                                    alignment: center; horizontal-stretch: 1; spacing: 1px;
+                                    Text { text: item.name; color: Theme.text; font-weight: 600; overflow: elide; }
+                                    if item.about != "" || item.hot: Text { text: (item.hot ? T.t("Está caliente. ", "It is hot. ") : "") + item.about; color: item.hot ? Theme.warn : Theme.muted; font-size: 12.5px; overflow: elide; }
+                                }
+                                Text { text: item.value; color: item.hot ? Theme.warn : Theme.text; font-size: 20px; font-weight: 650; vertical-alignment: center; }
+                            }
+                        }
+                        Text { text: T.t("La del procesador no sale: Windows solo la da a programas que instalan un controlador especial, y Brisa no instala ninguno. De la gráfica, solo las de NVIDIA.", "The processor's isn't here: Windows only gives it to apps that install a special driver, and Brisa installs none. For graphics cards, only NVIDIA."); color: Theme.muted; font-size: 12.5px; wrap: word-wrap; }
                     }
                 }
             }

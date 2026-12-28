@@ -10,6 +10,7 @@ mod launch;
 mod leftovers;
 mod look;
 mod originals;
+mod perf;
 mod privacy;
 mod programs;
 #[cfg(feature = "shots")]
