@@ -6,7 +6,7 @@
 
 - **Launcher.** Every app in your Start menu, sorted into Games, Apps, Tools and Windows. Type a name and press Enter. Pin favourites; right-click to move an app to another category.
 - **Cleaning.** Temporary files, graphics and browser caches, crash dumps, developer caches and the Recycle Bin. You see the size of each one first, and nothing is deleted until you confirm.
-- **Uninstall.** Every installed app, desktop or Microsoft Store, with the space it takes. Brisa opens the app's own uninstaller, waits for it to finish and then shows what it left behind, folder by folder and file by file.
+- **Uninstall.** Every installed app, desktop or Microsoft Store, with the space it takes. Brisa opens the app's own uninstaller, waits until it and everything it opened have finished, and then shows what it left behind, folder by folder and file by file.
 - **Startup.** Everything that opens with Windows, and one switch to turn each thing off. It uses the same switches as Task Manager, so nothing is deleted.
 - **Privacy.** 16 Windows settings for ads, tracking and suggestions, explained in one line each. Turning one back gives you the exact value you had.
 - **Personalise.** Wallpapers, pointers, icons and colours. Bring your own sets, and get back what you had with one button.

@@ -1,6 +1,6 @@
 //! Los programas instalados, tal como Windows los tiene apuntados, y la forma de quitarlos.
 
-use crate::{launch, sys};
+use crate::{launch, sys, text::fold};
 use regex_lite::Regex;
 use std::{collections::HashSet, path::Path, sync::LazyLock};
 use windows::{
@@ -138,9 +138,26 @@ fn find(p: &Program) -> Option<(String, String)> {
 }
 
 /// Abre el desinstalador del programa. Puede no haber proceso que esperar: a veces Windows se lo pasa a otro ya abierto.
-pub fn start_uninstaller(p: &Program) -> Result<Option<sys::Process>> {
+/// Los que son una dirección, como `steam://`, abren una tienda que sigue abierta después: a esa no se la espera.
+pub fn start_uninstaller(p: &Program) -> Result<(Option<sys::Process>, sys::Family)> {
     let (exe, args) = find(p).ok_or_else(|| Error::from_hresult(windows::core::HRESULT(NOT_FOUND)))?;
-    sys::start(&exe, &args, PCWSTR::null())
+    let mut family = sys::Family::new();
+    let process = sys::start(&exe, &args, PCWSTR::null())?;
+    if let Some(process) = process.as_ref().filter(|_| !args.contains("://")) {
+        family.follow(process);
+    }
+    Ok((process, family))
+}
+
+/// Otros que siguen instalados y se llaman igual con algo más detrás, como «Armoury Crate Service».
+pub fn companions(p: &Program, all: &[Program]) -> Vec<String> {
+    let name = fold(p.name.trim());
+    let mut found: Vec<String> = all.iter().filter(|o| o.id != p.id && name.chars().count() > 3)
+        .filter(|o| fold(&o.name).strip_prefix(name.as_str()).is_some_and(|r| !r.starts_with(char::is_alphanumeric)))
+        .map(|o| o.name.clone()).collect();
+    found.sort();
+    found.dedup();
+    found
 }
 
 /// Aplicaciones que Windows necesita o que cuesta recuperar si se quitan.
@@ -190,6 +207,14 @@ pub fn remove_store_app(p: &Program) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_companions() {
+        let p = |id: &str, name: &str| Program { id: id.into(), name: name.into(), ..Default::default() };
+        let all = [p("1", "Armoury Crate"), p("2", "ARMOURY CRATE Service"), p("3", "Armoury Crates"), p("4", "Git"), p("5", "Git Extra")];
+        assert_eq!(companions(&all[0], &all), ["ARMOURY CRATE Service"]);
+        assert!(companions(&all[3], &all).is_empty(), "un nombre tan corto coincide por casualidad");
+    }
 
     #[test]
     fn splits_commands() {

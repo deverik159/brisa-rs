@@ -1,6 +1,6 @@
 //! Lo que se le pregunta o se le pide a Windows.
 
-use std::{path::PathBuf, sync::OnceLock, time::{Duration, Instant}};
+use std::{collections::{HashMap, HashSet}, path::PathBuf, sync::OnceLock, time::{Duration, Instant}};
 use windows::{
     Win32::{
         Foundation::{CloseHandle, HANDLE, HLOCAL, HWND, LocalFree, PROPERTYKEY, WAIT_TIMEOUT},
@@ -13,7 +13,7 @@ use windows::{
             Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS},
             RemoteDesktop::ProcessIdToSessionId,
             Services::*,
-            Threading::{GetCurrentProcess, GetExitCodeProcess, INFINITE, OpenProcessToken, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW, WaitForSingleObject},
+            Threading::{GetCurrentProcess, GetExitCodeProcess, GetProcessId, INFINITE, OpenProcessToken, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW, WaitForSingleObject},
         },
         UI::{
             Shell::*,
@@ -132,15 +132,15 @@ pub fn wants_motion() -> bool {
     r.is_err() || on.as_bool()
 }
 
-/// Número y nombre de cada proceso abierto.
-fn processes() -> Vec<(u32, String)> {
+/// Número, padre y nombre de cada proceso abierto.
+fn processes() -> Vec<(u32, u32, String)> {
     let mut list = Vec::new();
     unsafe {
         let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return list };
         let mut e = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
         let mut more = Process32FirstW(snap, &mut e).is_ok();
         while more {
-            list.push((e.th32ProcessID, text(&e.szExeFile)));
+            list.push((e.th32ProcessID, e.th32ParentProcessID, text(&e.szExeFile)));
             more = Process32NextW(snap, &mut e).is_ok();
         }
         let _ = CloseHandle(snap);
@@ -152,7 +152,7 @@ fn processes() -> Vec<(u32, String)> {
 pub fn own_processes(exe: &str) -> Vec<u32> {
     let session = |id: u32| { let mut s = 0; unsafe { ProcessIdToSessionId(id, &mut s) }.ok().map(|()| s) };
     let mine = session(std::process::id());
-    processes().into_iter().filter(|(id, name)| name.eq_ignore_ascii_case(exe) && session(*id) == mine).map(|p| p.0).collect()
+    processes().into_iter().filter(|(id, _, name)| name.eq_ignore_ascii_case(exe) && session(*id) == mine).map(|p| p.0).collect()
 }
 
 /// Texto hasta el primer cero.
@@ -163,27 +163,17 @@ fn text(s: &[u16]) -> String {
 /// Abierta desde una aplicación de la Store, Windows puede guardar los cambios en una copia aislada de esa aplicación.
 pub fn inside_store_app() -> bool {
     let me = std::process::id();
-    let parent = unsafe {
-        let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return false };
-        let mut e = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
-        let (mut more, mut found) = (Process32FirstW(snap, &mut e).is_ok(), None);
-        while more && found.is_none() {
-            found = (e.th32ProcessID == me).then_some(e.th32ParentProcessID);
-            more = Process32NextW(snap, &mut e).is_ok();
-        }
-        let _ = CloseHandle(snap);
-        found
-    };
+    let parent = processes().into_iter().find(|p| p.0 == me).map(|p| p.1);
     parent.and_then(process_file).is_some_and(|f| f.to_lowercase().contains(r"\windowsapps\"))
 }
 
 pub fn is_running(exe: &str) -> bool {
-    processes().iter().any(|p| p.1.eq_ignore_ascii_case(exe))
+    processes().iter().any(|p| p.2.eq_ignore_ascii_case(exe))
 }
 
 /// Ruta completa de los programas abiertos que Windows deja consultar.
 pub fn running_files() -> Vec<String> {
-    processes().into_iter().filter_map(|(id, _)| process_file(id)).collect()
+    processes().into_iter().filter_map(|p| process_file(p.0)).collect()
 }
 
 fn process_file(id: u32) -> Option<String> {
@@ -368,6 +358,57 @@ impl Process {
         unsafe { GetExitCodeProcess(self.0, &mut code) }.ok().map(|()| code)
     }
 }
+/// Un proceso y todo lo que abre, aunque el primero se cierre enseguida.
+pub struct Family {
+    /// Los que ya estaban: Windows reutiliza los números, y uno viejo podría parecer hijo del nuevo.
+    before: HashSet<(u32, u32)>,
+    known: HashMap<u32, Option<(u32, String)>>,
+}
+/// Lo que un desinstalador puede dejar abierto a propósito, como una encuesta en el navegador.
+const STRANGERS: [&str; 9] = ["explorer.exe", "conhost.exe", "msedge.exe", "chrome.exe", "firefox.exe", "brave.exe", "opera.exe", "vivaldi.exe", "steam.exe"];
+
+impl Family {
+    /// Se llama antes de abrir el proceso.
+    pub fn new() -> Self {
+        Self { before: processes().into_iter().map(|p| (p.0, p.1)).collect(), known: HashMap::new() }
+    }
+    pub fn follow(&mut self, p: &Process) {
+        let id = unsafe { GetProcessId(p.0) };
+        if id != 0 {
+            self.known.insert(id, None);
+        }
+    }
+    /// Apunta los hijos nuevos y dice si queda alguno abierto. Hay que llamarla a menudo.
+    pub fn is_open(&mut self) -> bool {
+        self.look(&processes())
+    }
+    fn look(&mut self, now: &[(u32, u32, String)]) -> bool {
+        // Un número conocido que ahora es de otro proceso deja de ser de la familia.
+        for (id, parent, name) in now {
+            if self.known.get(id).is_some_and(|k| k.as_ref().is_some_and(|k| (k.0, &k.1) != (*parent, name))) {
+                self.known.remove(id);
+            }
+        }
+        let mut open = false;
+        loop {
+            let mut grew = false;
+            for (id, parent, name) in now {
+                let stranger = self.before.contains(&(*id, *parent)) || STRANGERS.iter().any(|s| s.eq_ignore_ascii_case(name));
+                match self.known.get(id) {
+                    Some(Some(_)) => open = true,
+                    Some(None) if stranger => { self.known.remove(id); }
+                    Some(None) => { self.known.insert(*id, Some((*parent, name.clone()))); open = true; }
+                    None if !stranger && self.known.contains_key(parent) => { self.known.insert(*id, Some((*parent, name.clone()))); grew = true; open = true; }
+                    None => {}
+                }
+            }
+            if !grew {
+                return open;
+            }
+        }
+    }
+}
+
 impl Drop for Process {
     fn drop(&mut self) {
         let _ = unsafe { CloseHandle(self.0) };
@@ -424,5 +465,24 @@ impl Drop for Com {
         if self.0 {
             unsafe { CoUninitialize() };
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn follows_the_whole_family() {
+        let p = |id: u32, parent: u32, name: &str| (id, parent, name.to_string());
+        let mut f = Family { before: [(9, 10)].into(), known: [(10, None)].into() };
+        assert!(f.look(&[p(10, 1, "setup.exe"), p(9, 10, "viejo.exe")]));
+        assert!(!f.known.contains_key(&9), "uno anterior no es hijo");
+        assert!(f.look(&[p(12, 11, "un.exe"), p(11, 10, "copia.exe"), p(10, 1, "setup.exe")]), "en cualquier orden");
+        assert!(f.look(&[p(12, 11, "un.exe")]), "sigue el nieto cuando los demás se cierran");
+        assert!(f.look(&[p(13, 12, "fin.exe"), p(14, 13, "msedge.exe")]));
+        assert!(!f.look(&[p(14, 13, "msedge.exe"), p(15, 14, "hijo.exe")]), "la encuesta en el navegador no cuenta");
+        assert!(!f.look(&[p(12, 500, "otro.exe")]), "un número reutilizado no cuenta");
+        assert!(!Family::new().is_open());
     }
 }

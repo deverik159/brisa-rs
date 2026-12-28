@@ -158,8 +158,8 @@ impl Fake {
         fs::create_dir_all(&me.data).unwrap();
         fs::write(me.data.join("partida.sav"), "x").unwrap();
         fs::write(me.root.join("nada.cmd"), "@exit\r\n").unwrap();
-        // Se cierra al instante y termina después, como hacen muchos de verdad.
-        fs::write(me.root.join("fin.cmd"), format!("@ping -n 4 127.0.0.1 >nul\r\n@reg delete \"HKCU\\{KEY}\\{}\" /f >nul\r\n@exit\r\n", me.name)).unwrap();
+        // Se cierra al instante, se borra de la lista y sigue trabajando, como el de Armoury Crate.
+        fs::write(me.root.join("fin.cmd"), format!("@ping -n 4 127.0.0.1 >nul\r\n@reg delete \"HKCU\\{KEY}\\{}\" /f >nul\r\n@ping -n 9 127.0.0.1 >nul\r\n@echo x>\"{}\"\r\n@exit\r\n", me.name, me.root.join("acabado.txt").display())).unwrap();
         fs::write(me.root.join("quitar.cmd"), format!("@start \"\" /min cmd /c \"{}\"\r\n@exit\r\n", me.root.join("fin.cmd").display())).unwrap();
         let k = windows_registry::CURRENT_USER.create(format!("{KEY}\\{}", me.name)).unwrap();
         k.set_string("DisplayName", &me.name).unwrap();
@@ -193,6 +193,10 @@ fn uninstall_steps(fake: &Rc<Fake>) -> VecDeque<Step> {
     };
     fn there(ui: &MainWindow, f: &Fake) -> bool {
         ui.get_programs().iter().any(|p| p.id == f.id().as_str())
+    }
+    /// Si Windows lo tiene en su lista.
+    fn there_now(f: &Fake) -> bool {
+        windows_registry::CURRENT_USER.open(format!("{KEY}\\{}", f.name)).is_ok()
     }
     fn children(ui: &MainWindow) -> usize {
         ui.get_left_items().iter().filter(|i| i.depth > 0).count()
@@ -228,9 +232,12 @@ fn uninstall_steps(fake: &Rc<Fake>) -> VecDeque<Step> {
     step("", 25000, |ui, f| {
         ui.invoke_uninstall(f.id().into());
         ui.invoke_answer(true);
+    }, |ui, _f| ui.get_question().ok == "Ya terminó");
+    step("sigue-abierto", 25000, |ui, f| {
+        check(!there_now(f) && !f.root.join("acabado.txt").exists() && ui.get_asking() && ui.get_left_title() == "", "no lo da por quitado mientras su desinstalador trabaja");
     }, |ui, _f| ui.get_left_title() != "");
     step("", 5000, |ui, f| {
-        check(ui.get_left_title() == format!("Restos de {}", f.name), "detecta el final real y enseña los restos");
+        check(f.root.join("acabado.txt").exists() && ui.get_left_title() == format!("Restos de {}", f.name), "detecta el final real y enseña los restos");
         let items: Vec<_> = ui.get_left_items().iter().collect();
         check(items.len() == 2 && items[0].check == 1 && items[1].check == 0, "marca el programa y deja sin marcar los datos");
         ui.invoke_left_unfold(f.dir.to_string_lossy().as_ref().into());

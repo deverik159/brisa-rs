@@ -195,7 +195,8 @@ enum End {
     /// No se quitó: la persona lo canceló o dejó de esperar.
     Kept,
     Failed(String),
-    Removed(Vec<Node>),
+    /// Lo que dejó, los programas parecidos que siguen y si hay que reiniciar para terminar.
+    Removed(Vec<Node>, Vec<String>, bool),
 }
 
 pub fn uninstall(state: &Shared, p: Program) {
@@ -205,17 +206,17 @@ pub fn uninstall(state: &Shared, p: Program) {
     let weak = ui.as_weak();
     thread::spawn(move || {
         let removed = match p.source {
-            _ if p.orphan => Ok(true),
-            Source::Store => programs::remove_store_app(&p).map(|()| true),
+            _ if p.orphan => Ok(Some(false)),
+            Source::Store => programs::remove_store_app(&p).map(|()| Some(false)),
             _ => run_uninstaller(&p, &weak),
         };
         let end = match removed {
-            Ok(true) => {
+            Ok(Some(reboot)) => {
                 let text = format!("{} {}…", l.pick("Buscando restos de", "Looking for leftovers from"), p.name);
                 let _ = weak.upgrade_in_event_loop(move |_| with_state(|s| { close_waiting(s); s.borrow().busy_with(text) }));
-                End::Removed(Scanner::for_this_pc(&p).scan(&p))
+                End::Removed(Scanner::for_this_pc(&p).scan(&p), if p.orphan { vec![] } else { programs::companions(&p, &programs::read_all(false)) }, reboot)
             }
-            Ok(false) => End::Kept,
+            Ok(None) => End::Kept,
             Err(e) if e.code() == CANCELLED => End::Kept,
             Err(e) => End::Failed(e.message()),
         };
@@ -232,13 +233,17 @@ fn close_waiting(state: &Shared) {
 }
 
 /// Muchos desinstaladores se copian a otra carpeta y se cierran enseguida, así que mirar solo su proceso engaña.
-/// El programa se da por quitado cuando desaparece de la lista de Windows.
-fn run_uninstaller(p: &Program, weak: &Weak<MainWindow>) -> Result<bool, Error> {
+/// Otros, como el de Armoury Crate, se borran de la lista de Windows al empezar y siguen trabajando un buen rato.
+/// El programa se da por quitado cuando no está en la lista y se cerró todo lo que abrió su desinstalador.
+/// Devuelve si pide reiniciar, o `None` si no se quitó.
+fn run_uninstaller(p: &Program, weak: &Weak<MainWindow>) -> Result<Option<bool>, Error> {
     let _com = sys::Com::new();
-    let process = programs::start_uninstaller(p)?;
-    let stop = Arc::new(AtomicBool::new(false));
-    let show = |slow: bool| {
-        let (name, stop) = (p.name.clone(), stop.clone());
+    let (process, mut family) = programs::start_uninstaller(p)?;
+    let (stop, done) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+    #[derive(Clone, Copy, PartialEq)]
+    enum Now { Working, Slow, Finishing }
+    let show = |now: Now| {
+        let (name, stop) = (p.name.clone(), if now == Now::Finishing { done.clone() } else { stop.clone() });
         let _ = weak.upgrade_in_event_loop(move |_| with_state(|state| {
             let mut s = state.borrow_mut();
             if stop.load(Ordering::Relaxed) {
@@ -247,35 +252,52 @@ fn run_uninstaller(p: &Program, weak: &Weak<MainWindow>) -> Result<bool, Error> 
             let l = s.lang;
             let q = Question {
                 title: format!("{} {name}", l.pick("Desinstalando", "Uninstalling")).into(),
-                text: if slow {
+                text: if now == Now::Finishing {
+                    l.pick("Windows ya no lo tiene en su lista, pero su desinstalador sigue abierto. Deja que termine: Brisa continuará sola. Si ya acabó, pulsa «Ya terminó».", "Windows no longer lists it, but its uninstaller is still open. Let it finish: Brisa will carry on by itself. If it is already done, press “It's done”.")
+                } else if now == Now::Slow {
                     l.pick("El programa sigue instalado. Si su desinstalador aún está abierto, termínalo. Si lo cancelaste, deja de esperar.", "The app is still installed. If its uninstaller is still open, finish it. If you cancelled it, stop waiting.")
                 } else {
                     l.pick("Sigue los pasos de su desinstalador. Brisa continuará sola cuando termine.", "Follow the steps in its uninstaller. Brisa will carry on by itself when it finishes.")
                 }.into(),
-                cancel: l.pick("Dejar de esperar", "Stop waiting").into(),
+                ok: if now == Now::Finishing { l.pick("Ya terminó", "It's done").into() } else { SharedString::new() },
+                cancel: if now == Now::Finishing { SharedString::new() } else { l.pick("Dejar de esperar", "Stop waiting").into() },
                 ..Default::default()
             };
             s.ask(q, vec![], Ask::Waiting(stop));
         }));
     };
-    show(false);
+    show(Now::Working);
     let (mut closed, mut warned) = (None, false);
+    let (mut quiet, mut finishing): (Option<Instant>, bool) = (None, false);
     loop {
+        // Los procesos de paso duran muy poco: hay que mirar a menudo para no perder a sus hijos.
+        let open = family.is_open();
         if !programs::still_installed(p) {
-            thread::sleep(Duration::from_millis(2500)); // suele borrar los últimos archivos después
-            return Ok(true);
+            if open && !done.load(Ordering::Relaxed) {
+                quiet = None;
+                if !std::mem::replace(&mut finishing, true) {
+                    show(Now::Finishing);
+                }
+            } else if quiet.get_or_insert_with(Instant::now).elapsed() > Duration::from_millis(2500) {
+                // Suele borrar los últimos archivos después. 3010 y 1641: falta reiniciar.
+                return Ok(Some(process.as_ref().filter(|p| !p.is_open()).and_then(|p| p.code()).is_some_and(|c| c == 3010 || c == 1641)));
+            }
+            thread::sleep(Duration::from_millis(100));
+            continue;
         }
         if stop.load(Ordering::Relaxed) {
-            return Ok(false);
+            return Ok(None);
         }
-        if process.as_ref().is_none_or(|p| !p.is_open()) {
+        if !open {
             let since: Instant = *closed.get_or_insert_with(Instant::now);
             if since.elapsed() > Duration::from_secs(8) && !warned {
                 warned = true;
-                show(true);
+                show(Now::Slow);
             }
+        } else {
+            closed = None;
         }
-        thread::sleep(Duration::from_millis(400));
+        thread::sleep(Duration::from_millis(100));
     }
 }
 
@@ -288,14 +310,27 @@ fn finished(state: &Shared, p: Program, end: End) {
         match end {
             End::Kept => {}
             End::Failed(why) => s.tell(format!("{} {}", l.pick("No se pudo desinstalar", "Couldn't uninstall"), p.name), why, vec![]),
-            End::Removed(nodes) if nodes.is_empty() => {
-                let title = if p.orphan { l.pick("No encontré restos", "No leftovers found").to_string() } else { format!("{} {}", p.name, l.pick("se desinstaló", "was uninstalled")) };
-                s.tell(title, l.pick("No quedan archivos ni carpetas suyos.", "It left no files or folders behind.").into(), vec![]);
-            }
-            End::Removed(nodes) => {
-                s.uninstaller.left = nodes;
-                s.uninstaller.left_name = p.name;
-                ui.set_page(3);
+            End::Removed(nodes, others, reboot) => {
+                let clean = nodes.is_empty();
+                let mut text = Vec::new();
+                if clean {
+                    text.push(l.pick("No encontré archivos ni carpetas con su nombre.", "I found no files or folders with its name."));
+                }
+                if reboot {
+                    text.push(l.pick("Su desinstalador pide reiniciar el equipo para terminar.", "Its uninstaller asks you to restart your PC to finish."));
+                }
+                if !others.is_empty() {
+                    text.push(l.pick("Estos tienen un nombre parecido y siguen instalados. Si eran parte de él, quítalos también:", "These have a similar name and are still installed. If they were part of it, remove them too:"));
+                }
+                if !text.is_empty() {
+                    let title = if p.orphan { l.pick("No encontré restos", "No leftovers found").to_string() } else { format!("{} {}", p.name, l.pick("ya no está en la lista de Windows", "is no longer on Windows' list")) };
+                    s.tell(title, text.join(" "), others.iter().take(6).map(|o| o.as_str().into()).collect());
+                }
+                if !clean {
+                    s.uninstaller.left = nodes;
+                    s.uninstaller.left_name = p.name;
+                    ui.set_page(3);
+                }
             }
         }
         s.show_programs();
