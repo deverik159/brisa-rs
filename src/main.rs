@@ -1,17 +1,23 @@
 #![windows_subsystem = "windows"]
 
 mod app;
+mod art;
 mod clean;
+mod desktop;
+mod keyboard;
 mod launch;
 mod leftovers;
+mod look;
 mod originals;
 mod privacy;
 mod programs;
 #[cfg(feature = "shots")]
 mod shots;
 mod startup;
+mod store;
 mod sys;
 mod text;
+mod updates;
 
 slint::include_modules!();
 
@@ -46,6 +52,7 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.show()?;
         // La ventana ya existe: ahora se puede pintar su barra de título.
         app::paint_frame(&ui);
+        app::check_launch();
         let weak = ui.as_weak();
         slint::Timer::single_shot(std::time::Duration::from_millis(50), move || {
             if let Some(ui) = weak.upgrade() {

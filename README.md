@@ -1,13 +1,19 @@
 <p align="center"><img src="ui/brisa.svg" width="88" alt=""></p>
 <h1 align="center">Brisa</h1>
-<p align="center">A calm, private cleaner, uninstaller and app launcher for Windows, written in Rust.</p>
+<p align="center">A calm, private toolbox to clean, speed up and personalise Windows, written in Rust.</p>
 
 ![Cleaning screen](docs/cleaning.png)
 
 - **Launcher.** Every app in your Start menu, sorted into Games, Apps, Tools and Windows. Type a name and press Enter. Pin favourites; right-click to move an app to another category.
 - **Cleaning.** Temporary files, graphics and browser caches, crash dumps, developer caches and the Recycle Bin. You see the size of each one first, and nothing is deleted until you confirm.
 - **Uninstall.** Every installed app, desktop or Microsoft Store, with the space it takes. Brisa opens the app's own uninstaller, waits for it to finish and then shows what it left behind, folder by folder and file by file.
-- **Private.** No accounts, no ads, no telemetry. Brisa makes no network connections.
+- **Startup.** Everything that opens with Windows, and one switch to turn each thing off. It uses the same switches as Task Manager, so nothing is deleted.
+- **Privacy.** 16 Windows settings for ads, tracking and suggestions, explained in one line each. Turning one back gives you the exact value you had.
+- **Personalise.** Wallpapers, pointers, icons and colours. Bring your own sets, and get back what you had with one button.
+- **Store.** Free, openly licensed wallpapers, pointers and icons, each downloaded from its author's page with its author and licence shown.
+- **Updates.** New versions of your apps through winget, the Windows package manager. Update one or all of them.
+- **Keyboard.** Recognises an AULA MINI 60 HE PRO and opens the maker's official configurator. Brisa never sends commands to the keyboard.
+- **Private.** No accounts, no ads, no telemetry. See [when it uses the internet](#when-brisa-uses-the-internet).
 - **One file.** No installer. English and Spanish, light and dark, keyboard and screen reader support. It respects the Windows setting that turns animations off.
 
 This is an early version. Create a restore point before you use it for the first time.
@@ -33,6 +39,23 @@ The rules are all in [`src/clean.rs`](src/clean.rs), with their tests.
 
 These rules are in [`src/leftovers.rs`](src/leftovers.rs), with their tests.
 
+## When Brisa uses the internet
+
+Only when you do one of these:
+
+- Open **Store**: it asks Wikimedia Commons for photos. Downloading a set gets it from GitHub, and Brisa checks its SHA-256 before saving anything.
+- Press **Check** in Updates, or tick the box to check every time Brisa opens (off by default). winget makes that connection.
+- Press the version number: it asks GitHub whether there is a newer Brisa. It never downloads or installs it by itself.
+- Open **AULA HUB**, which is the maker's website, in Edge or Chrome.
+
+## What personalising does and does not do
+
+- Before the first change, Brisa saves what you had. **Restore mine** puts it back.
+- Changing icons writes a `desktop.ini` in your own folders and changes the icon of your shortcuts. It never changes the programs themselves.
+- Changing the icons of every folder and drive needs administrator rights and is off by default.
+
+These rules are in [`src/look.rs`](src/look.rs) and [`src/originals.rs`](src/originals.rs), with their tests.
+
 ## Install
 
 **There is no download yet.** Until the first release, [build it yourself](#build).
@@ -55,7 +78,7 @@ cargo build --release
 
 Rust 1.95 or later. The Windows SDK is only needed by Rust's MSVC toolchain; the icon and version data are written by `build.rs`.
 
-`cargo run --features shots -- <folder>` opens every screen off-view, checks it and saves a picture of each one. Add `restos` after the folder to do the same with the uninstaller, using a made-up app.
+`cargo run --features shots -- <folder>` opens every screen off-view, checks it and saves a picture of each one. Add `restos`, `arranque`, `privacidad`, `aspecto`, `tienda` or `versiones` after the folder to do the same with the other screens. They work on made-up data and a separate registry key, so your settings stay as they are; `tienda` does use the internet.
 
 ## License
 
@@ -63,4 +86,4 @@ Rust 1.95 or later. The Windows SDK is only needed by Rust's MSVC toolchain; the
 
 ---
 
-**Español.** Brisa es un limpiador, desinstalador y lanzador de programas para Windows, privado y sin anuncios, hecho en Rust. La interfaz está en español e inglés. Lo que limpia se borra de forma permanente, siempre después de que lo confirmes. Todavía no hay descarga. [La versión original, en C#](https://github.com/deverik159/brisa), ya se puede descargar y tiene más funciones.
+**Español.** Brisa reúne limpieza, desinstalador, lanzador, programas de arranque, privacidad, personalización, tienda de fondos e iconos y actualizaciones para Windows. Es privada, sin anuncios y está hecha en Rust. La interfaz está en español e inglés. Lo que limpia se borra de forma permanente, siempre después de que lo confirmes. Todavía no hay descarga. [La versión original, en C#](https://github.com/deverik159/brisa), ya se puede descargar.

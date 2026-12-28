@@ -206,8 +206,9 @@ impl Spot {
     }
     pub fn number(&self) -> Result<Option<u32>> {
         // Un valor de otro tipo cuenta como distinto, no como error.
-        self.read(|k, n| Ok(k.get_value(n)?)).map(|v| v.filter(|v| v.ty() == Type::U32).and_then(|v| v.as_ref().try_into().ok().map(u32::from_le_bytes)))
+        self.read(|k, n| k.get_value(n)).map(|v| v.filter(|v| v.ty() == Type::U32).and_then(|v| v.as_ref().try_into().ok().map(u32::from_le_bytes)))
     }
+    #[cfg(test)]
     pub fn text(&self) -> Option<String> {
         self.read(|k, n| k.get_string(n)).ok().flatten()
     }

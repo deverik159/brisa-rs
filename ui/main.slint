@@ -1,5 +1,6 @@
 import { Theme, T } from "theme.slint";
 import { Box, Button, Card, Filter, Glyph, Press, Scroll, SearchBox, Switch, Tank, Title } from "widgets.slint";
+import { Offer, Offers, Sample, Samples } from "gallery.slint";
 import { Palette } from "std-widgets.slint";
 export { Theme, T }
 
@@ -12,6 +13,7 @@ export struct Left { path: string, name: string, reason: string, size: string, d
 export struct Program { id: string, name: string, about: string, size: string, initial: string, icon: image, has-icon: bool, share: float, orphan: bool }
 export struct Starter { id: string, name: string, about: string, initial: string, icon: image, has-icon: bool, on: bool, locked: bool, warn: bool, shield: bool, can-show: bool }
 export struct Setting { id: string, group: string, name: string, about: string, on: bool, shield: bool, warn: bool }
+export struct Fresh { id: string, name: string, about: string, initial: string, icon: image, has-icon: bool, working: bool }
 export struct Question { title: string, text: string, warning: string, ok: string, cancel: string }
 
 component Nav inherits Rectangle {
@@ -277,6 +279,56 @@ component SettingView inherits Card {
     }
 }
 
+// Una casilla con su texto.
+component Tick inherits Rectangle {
+    in property <string> text;
+    in property <bool> on;
+    in property <bool> enabled: true;
+    callback clicked;
+    height: 34px;
+    opacity: enabled ? 1 : 0.5;
+    HorizontalLayout {
+        padding-left: 4px; padding-right: 10px; spacing: 9px;
+        VerticalLayout { alignment: center; Box { state: root.on ? 1 : 0; } }
+        Text { text: root.text; color: Theme.text; vertical-alignment: center; }
+    }
+    Press { width: 100%; height: 100%; radius: 8px; enabled: root.enabled; label: root.text; accessible-role: checkbox; accessible-checkable: true; accessible-checked: root.on; clicked => { root.clicked(); } }
+}
+
+component FreshView inherits Card {
+    in property <Fresh> item;
+    in property <bool> enabled;
+    callback update;
+    height: 62px;
+    border-color: item.working ? Theme.copper : Theme.line;
+    HorizontalLayout {
+        padding-left: 18px; padding-right: 12px; spacing: 15px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 34px; height: 34px; border-radius: 9px;
+                background: root.item.has-icon ? transparent : Theme.line;
+                if root.item.has-icon: Image { source: root.item.icon; width: 100%; height: 100%; }
+                if !root.item.has-icon: Text { text: root.item.initial; color: Theme.text; font-weight: 600; font-size: 16px; }
+            }
+        }
+        VerticalLayout {
+            alignment: center; horizontal-stretch: 1; spacing: 2px;
+            Text { text: root.item.name; color: Theme.text; font-weight: 600; overflow: elide; }
+            Text { text: root.item.about; color: Theme.muted; font-size: 12.5px; overflow: elide; }
+        }
+        VerticalLayout {
+            alignment: center;
+            Button {
+                height: 36px; min-width: 124px; enabled: root.enabled;
+                text: root.item.working ? T.t("Actualizando…", "Updating…") : T.t("Actualizar", "Update");
+                label: self.text + ": " + root.item.name + ". " + root.item.about;
+                clicked => { root.update(); }
+            }
+        }
+    }
+}
+
 component LeftView inherits Rectangle {
     in property <Left> item;
     in property <bool> enabled;
@@ -338,7 +390,7 @@ export component MainWindow inherits Window {
     default-font-family: "Segoe UI Variable Text";
     default-font-size: 14px;
 
-    // 0 inicio, 1 lanzador, 2 limpieza, 3 desinstalar, 4 arranque, 5 privacidad
+    // 0 inicio, 1 lanzador, 2 limpieza, 3 desinstalar, 4 arranque, 5 privacidad, 6 personalizar, 7 tienda, 8 actualizaciones, 9 teclado
     in-out property <int> page: 0;
     in property <string> version;
     in property <bool> admin;
@@ -383,6 +435,39 @@ export component MainWindow inherits Window {
     in property <bool> protecting;
     in property <bool> can-protect;
 
+    // 0 fondo, 1 punteros, 2 iconos, 3 colores
+    in-out property <int> look-tab;
+    in property <string> look-note;
+    in property <[Sample]> samples;
+    in property <bool> look-changed;
+    in property <bool> look-loading;
+    in property <bool> dressing;
+    in property <bool> scope-folders;
+    in property <bool> scope-shortcuts;
+    in property <bool> scope-pc;
+    in property <bool> can-scope-pc;
+    in property <[Setting]> colours;
+
+    // 0 fondos, 1 punteros, 2 iconos
+    in-out property <int> shop-tab;
+    in-out property <int> shop-topic;
+    in property <[string]> topics;
+    in property <[Offer]> offers;
+    in property <string> shop-note;
+    in property <bool> shop-more;
+    in property <bool> shop-loading;
+
+    in property <[Fresh]> updates;
+    in property <string> updates-note;
+    in property <bool> updates-auto;
+    in property <bool> checking;
+    in property <bool> updating;
+    in property <bool> updating-many;
+    in property <bool> stopping;
+
+    // Vacío si no está conectado.
+    in property <string> keyboard;
+
     in property <bool> asking;
     in property <Question> question;
     in property <[string]> question-items;
@@ -411,6 +496,27 @@ export component MainWindow inherits Window {
     callback left-close();
     callback switch-protection(string);
     callback protect-all();
+    callback look-tabbed(int);
+    callback choose-look(string);
+    callback restore-look();
+    callback pick-look();
+    callback place-wallpaper(int);
+    callback switch-colour(string);
+    callback more-colours();
+    callback switch-scope(int);
+    callback restart-explorer();
+    callback shop-tabbed(int);
+    callback shop-topic-chosen(int);
+    callback shop-next();
+    callback act-offer(string);
+    callback open-offer(string);
+    callback check-updates();
+    callback update-app(string);
+    callback stop-updates();
+    callback switch-updates-auto();
+    callback check-brisa();
+    callback find-keyboard();
+    callback open-hub();
     callback reload-startup();
     callback switch-starter(string);
     callback reveal-starter(string);
@@ -440,13 +546,22 @@ export component MainWindow inherits Window {
                 Nav { text: T.t("Desinstalar", "Uninstall"); glyph: "\u{e74d}"; on: root.page == 3; clicked => { root.go(3); } }
                 Nav { text: T.t("Arranque", "Startup"); glyph: "\u{e7e8}"; on: root.page == 4; clicked => { root.go(4); } }
                 Nav { text: T.t("Privacidad", "Privacy"); glyph: "\u{e72e}"; on: root.page == 5; clicked => { root.go(5); } }
+                Nav { text: T.t("Personalizar", "Personalise"); glyph: "\u{e771}"; on: root.page == 6; clicked => { root.go(6); } }
+                Nav { text: T.t("Tienda", "Store"); glyph: "\u{e719}"; on: root.page == 7; clicked => { root.go(7); } }
+                Nav { text: T.t("Actualizar", "Updates"); glyph: "\u{e777}"; on: root.page == 8; clicked => { root.go(8); } }
+                Nav { text: T.t("Teclado", "Keyboard"); glyph: "\u{e765}"; on: root.page == 9; clicked => { root.go(9); } }
                 Rectangle { vertical-stretch: 1; }
                 HorizontalLayout {
                     spacing: 8px;
                     Button { glyph: Theme.dark ? "\u{e706}" : "\u{e708}"; label: Theme.dark ? T.t("Tema claro", "Light theme") : T.t("Tema oscuro", "Dark theme"); clicked => { root.switch-theme(); } }
                     Button { horizontal-stretch: 1; text: T.en ? "Español" : "English"; clicked => { root.switch-language(); } }
                 }
-                Text { text: "Brisa " + root.version + (root.admin ? T.t(" · administrador", " · administrator") : ""); color: Theme.muted; font-size: 12px; horizontal-alignment: center; }
+                Press {
+                    height: 20px; radius: 5px;
+                    label: T.t("Buscar una versión nueva de Brisa. Tienes la ", "Check for a new version of Brisa. You have ") + root.version;
+                    clicked => { root.check-brisa(); }
+                    Text { width: 100%; height: 100%; vertical-alignment: center; horizontal-alignment: center; text: "Brisa " + root.version + (root.admin ? T.t(" · administrador", " · administrator") : ""); color: parent.hover ? Theme.copper : Theme.muted; font-size: 12px; }
+                }
             }
         }
 
@@ -456,7 +571,7 @@ export component MainWindow inherits Window {
                 padding: 36px; padding-bottom: 28px; spacing: 18px;
                 property <bool> awake;
                 init => { self.awake = true; }
-                Title { text: T.t("Tu equipo, ligero", "Your PC, lighter"); note: T.t("Sin cuentas, sin anuncios y sin enviar nada a internet.", "No accounts, no ads, and nothing sent to the internet."); }
+                Title { text: T.t("Tu equipo, ligero", "Your PC, lighter"); note: T.t("Sin cuentas, sin anuncios y sin recoger datos tuyos.", "No accounts, no ads, and nothing collected about you."); }
                 HorizontalLayout {
                     spacing: 14px;
                     height: 232px;
@@ -704,6 +819,110 @@ export component MainWindow inherits Window {
                         }
                     }
                 }
+            }
+
+            // ---------- Personalizar ----------
+            if root.page == 6: VerticalLayout {
+                padding: 36px; padding-bottom: 0px; padding-right: 22px; spacing: 16px;
+                HorizontalLayout {
+                    padding-right: 14px; spacing: 16px;
+                    Title { horizontal-stretch: 1; text: T.t("Personalizar", "Personalise"); note: root.look-note; }
+                    VerticalLayout { alignment: center; Button { glyph: "\u{e7a7}"; text: T.t("Recuperar lo mío", "Restore mine"); enabled: root.look-changed && !root.dressing; clicked => { root.restore-look(); } } }
+                }
+                HorizontalLayout {
+                    spacing: 6px; padding-right: 14px;
+                    for name[i] in [T.t("Fondo", "Wallpaper"), T.t("Punteros", "Pointers"), T.t("Iconos", "Icons"), T.t("Colores", "Colours")]: Filter { horizontal-stretch: 0; text: name; on: root.look-tab == i; clicked => { root.look-tabbed(i); } }
+                    Rectangle { horizontal-stretch: 1; }
+                    if root.look-tab != 3: Button { height: 34px; glyph: "\u{e8e5}"; text: root.look-tab == 0 ? T.t("Elegir imagen", "Choose image") : T.t("Importar", "Import"); label: root.look-tab == 0 ? self.text : T.t("Importar un juego que ya tienes", "Import a set you already have"); enabled: !root.dressing; clicked => { root.pick-look(); } }
+                    if root.look-tab == 2: Button { height: 34px; glyph: "\u{e72c}"; text: T.t("Explorador", "Explorer"); label: T.t("Reiniciar el Explorador", "Restart Explorer"); enabled: !root.dressing; clicked => { root.restart-explorer(); } }
+                }
+                if root.look-tab == 0: HorizontalLayout {
+                    spacing: 8px; alignment: start;
+                    Text { text: T.t("Cómo se coloca:", "How it fits:"); color: Theme.muted; vertical-alignment: center; }
+                    for place in [{ n: T.t("Rellenar", "Fill"), v: 4 }, { n: T.t("Ajustar", "Fit"), v: 3 }, { n: T.t("Centrar", "Centre"), v: 0 }, { n: T.t("Extender", "Span"), v: 5 }]: Button { height: 32px; text: place.n; enabled: !root.dressing; clicked => { root.place-wallpaper(place.v); } }
+                }
+                if root.look-tab == 2: HorizontalLayout {
+                    spacing: 8px; alignment: start;
+                    Text { text: T.t("Cambiar también:", "Also change:"); color: Theme.muted; vertical-alignment: center; }
+                    Tick { text: T.t("Mis carpetas", "My folders"); on: root.scope-folders; clicked => { root.switch-scope(0); } }
+                    Tick { text: T.t("Accesos directos", "Shortcuts"); on: root.scope-shortcuts; clicked => { root.switch-scope(1); } }
+                    Tick { text: root.can-scope-pc ? T.t("Todas las carpetas y discos", "All folders and drives") : T.t("Todo (como administrador)", "Everything (as administrator)"); on: root.scope-pc; enabled: root.can-scope-pc; clicked => { root.switch-scope(2); } }
+                }
+                if root.look-tab != 3: Scroll {
+                    vertical-stretch: 1;
+                    content: choices.height + 20px;
+                    choices := Samples { y: 0px; width: 100%; items: root.samples; photo: root.look-tab == 0; enabled: !root.dressing; chosen(id) => { root.choose-look(id); } }
+                }
+                if root.look-tab == 3: VerticalLayout {
+                    vertical-stretch: 1; alignment: start; spacing: 7px; padding-right: 14px;
+                    for item in root.colours: SettingView { item: item; enabled: !root.dressing; toggle => { root.switch-colour(item.id); } }
+                    HorizontalLayout { alignment: start; padding-top: 8px; Button { glyph: "\u{e790}"; text: T.t("Más colores en Windows", "More colours in Windows"); clicked => { root.more-colours(); } } }
+                }
+            }
+
+            // ---------- Tienda ----------
+            if root.page == 7: VerticalLayout {
+                padding: 36px; padding-bottom: 0px; padding-right: 22px; spacing: 16px;
+                Title { text: T.t("Tienda", "Store"); note: root.shop-note; }
+                HorizontalLayout {
+                    spacing: 6px; alignment: start;
+                    for name[i] in [T.t("Fondos", "Wallpapers"), T.t("Punteros", "Pointers"), T.t("Iconos", "Icons")]: Filter { text: name; on: root.shop-tab == i; clicked => { root.shop-tabbed(i); } }
+                }
+                if root.shop-tab == 0: HorizontalLayout {
+                    spacing: 8px; alignment: start;
+                    for topic[i] in root.topics: Button { height: 32px; text: topic; primary: root.shop-topic == i; clicked => { root.shop-topic-chosen(i); } }
+                }
+                Scroll {
+                    vertical-stretch: 1;
+                    content: shelf.height + (root.shop-more ? 76px : 20px);
+                    shelf := Offers { y: 0px; width: 100%; items: root.offers; photo: root.shop-tab == 0; act(id) => { root.act-offer(id); } page(id) => { root.open-offer(id); } }
+                    if root.shop-more: Button { y: shelf.height + 8px; width: 190px; text: root.offers.length == 0 ? T.t("Probar otra vez", "Try again") : T.t("Ver más fotos", "See more photos"); clicked => { root.shop-next(); } }
+                }
+            }
+
+            // ---------- Actualizaciones ----------
+            if root.page == 8: VerticalLayout {
+                padding: 36px; padding-bottom: 0px; padding-right: 22px; spacing: 16px;
+                HorizontalLayout {
+                    padding-right: 14px; spacing: 10px;
+                    Title { horizontal-stretch: 1; text: T.t("Actualizar", "Updates"); note: root.updates-note; }
+                    VerticalLayout { alignment: center; Button { text: T.t("Buscar", "Check"); primary: root.updates.length == 0; enabled: !root.checking && !root.updating; clicked => { root.check-updates(); } } }
+                    if root.updates.length > 1 && !root.updating: VerticalLayout { alignment: center; Button { primary: true; text: T.t("Actualizar todos", "Update all"); enabled: !root.checking; clicked => { root.update-app(""); } } }
+                    if root.updating && root.updating-many: VerticalLayout { alignment: center; Button { text: T.t("Parar después de este", "Stop after this one"); enabled: !root.stopping; clicked => { root.stop-updates(); } } }
+                }
+                HorizontalLayout {
+                    alignment: start;
+                    Tick { text: T.t("Buscar cada vez que se abra Brisa", "Check every time Brisa opens"); on: root.updates-auto; clicked => { root.switch-updates-auto(); } }
+                }
+                Scroll {
+                    vertical-stretch: 1;
+                    content: fresh.preferred-height + 28px;
+                    fresh := VerticalLayout {
+                        alignment: start; spacing: 7px; width: 100%;
+                        for item in root.updates: FreshView { item: item; enabled: !root.updating && !root.checking; update => { root.update-app(item.id); } }
+                    }
+                }
+            }
+
+            // ---------- Teclado ----------
+            if root.page == 9: VerticalLayout {
+                padding: 36px; spacing: 18px; alignment: start;
+                Title { text: T.t("Teclado", "Keyboard"); note: T.t("Brisa solo lo reconoce; los cambios los haces en el configurador oficial de AULA.", "Brisa only recognises it; you make the changes in AULA's official configurator."); }
+                Card {
+                    height: 132px;
+                    HorizontalLayout {
+                        padding: 24px; spacing: 20px;
+                        VerticalLayout { alignment: center; Glyph { text: "\u{e765}"; font-size: 40px; color: root.keyboard == "" ? Theme.muted : Theme.copper; } }
+                        VerticalLayout {
+                            alignment: center; horizontal-stretch: 1; spacing: 4px;
+                            Text { text: root.keyboard == "" ? T.t("No encuentro un teclado AULA", "I can't find an AULA keyboard") : root.keyboard; color: Theme.text; font-size: 18px; font-weight: 600; overflow: elide; }
+                            Text { text: root.keyboard == "" ? T.t("Conecta tu MINI 60 HE PRO con el cable USB y vuelve a buscar.", "Connect your MINI 60 HE PRO with the USB cable and search again.") : T.t("Conectado por USB", "Connected over USB"); color: Theme.muted; wrap: word-wrap; }
+                        }
+                        VerticalLayout { alignment: center; Button { glyph: "\u{e72c}"; label: T.t("Volver a buscar", "Search again"); clicked => { root.find-keyboard(); } } }
+                        VerticalLayout { alignment: center; Button { primary: true; text: T.t("Abrir AULA HUB", "Open AULA HUB"); clicked => { root.open-hub(); } } }
+                    }
+                }
+                Text { text: T.t("AULA HUB es una página del fabricante, así que usa internet. Se abre en una ventana propia, separada de tu navegador. La primera vez pulsa «Conectar» y elige tu teclado.", "AULA HUB is the maker's own website, so it uses the internet. It opens in its own window, separate from your browser. The first time, press “Connect” and choose your keyboard."); color: Theme.muted; wrap: word-wrap; }
             }
         }
     }

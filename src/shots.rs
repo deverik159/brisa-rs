@@ -21,20 +21,18 @@ fn check(ok: bool, what: &str) {
 
 fn save(ui: &MainWindow, to: PathBuf) {
     let shot = ui.window().take_snapshot().expect("captura");
-    let mut e = png::Encoder::new(fs::File::create(to).unwrap(), shot.width(), shot.height());
-    e.set_color(png::ColorType::Rgba);
-    e.write_header().unwrap().write_image_data(shot.as_bytes()).unwrap();
+    crate::art::save_png(&shot, &to).unwrap();
 }
 
 pub fn run() -> Result<(), slint::PlatformError> {
-    let dir = PathBuf::from(std::env::args().nth(1).expect("carpeta de capturas"));
+    let dir = PathBuf::from(std::env::args().nth(1).expect("carpeta de capturas").replace('/', r"\"));
     let part = std::env::args().nth(2).unwrap_or_default();
     let home = dir.join(format!("ajustes{part}"));
     let _ = fs::remove_dir_all(&home);
     fs::create_dir_all(&home).unwrap();
     fs::write(home.join("settings.txt"), "dark=true\nlang=es").unwrap();
     // Estas páginas cambian ajustes de Windows: aquí, solo en una rama inventada del registro.
-    let _branch = ["privacidad", "aspecto"].contains(&part.as_str()).then(sandbox::Branch::for_all);
+    let _branch = ["privacidad", "aspecto", "tienda", "versiones"].contains(&part.as_str()).then(sandbox::Branch::for_all);
     let start = Instant::now();
     let ui = app::build(home.clone())?;
     ui.window().set_position(PhysicalPosition::new(-6000, 0));
@@ -43,6 +41,9 @@ pub fn run() -> Result<(), slint::PlatformError> {
 
     match part.as_str() {
         "restos" => return play(&ui, dir, uninstall_steps(&Rc::new(Fake::new()))),
+        "aspecto" => return play(&ui, dir, look_steps(home)),
+        "versiones" => return play(&ui, dir, update_steps()),
+        "tienda" => return play(&ui, dir, shop_steps(home)),
         "privacidad" => return play(&ui, dir, privacy_steps(home)),
         "arranque" => return play(&ui, dir, startup_steps()),
         _ => {}
@@ -302,6 +303,101 @@ fn startup_steps() -> VecDeque<Step> {
     steps
 }
 
+fn chosen(ui: &MainWindow) -> Option<String> {
+    ui.get_samples().iter().find(|s| s.current).map(|s| s.id.to_string())
+}
+
+fn look_steps(home: PathBuf) -> VecDeque<Step> {
+    // Un escritorio de mentira, con un acceso directo.
+    let desk = home.join("caja").join("Escritorio");
+    fs::create_dir_all(&desk).unwrap();
+    let url = "[InternetShortcut]\r\nURL=https://example.com/\r\nIconFile=C:\\Windows\\explorer.exe\r\nIconIndex=0\r\n";
+    fs::write(desk.join("web.url"), url).unwrap();
+    let mut steps: VecDeque<Step> = VecDeque::new();
+    let mut step = |name, wait, act: Act, until: fn(&MainWindow) -> bool| steps.push_back((name, wait, act, Some(Box::new(until))));
+    let quiet: fn(&MainWindow) -> bool = |ui| !ui.get_dressing() && !ui.get_look_loading();
+    let log = |what: &str| crate::desktop::LOG.lock().unwrap().iter().any(|l| l.contains(what));
+    step("", 9000, Box::new(|ui| ui.invoke_go(6)), quiet);
+    step("aspecto-fondo", 9000, Box::new(|ui| { check(ui.get_samples().row_count() == 7 && !ui.get_look_changed(), "enseña los fondos"); ui.invoke_choose_look("scene:cobre".into()) }), quiet);
+    step("", 9000, Box::new(move |ui| {
+        check(chosen(ui).as_deref() == Some("scene:cobre") && log("cobre.png") && ui.get_look_changed(), "pone un fondo y guarda el anterior");
+        ui.invoke_restore_look();
+    }), quiet);
+    step("", 9000, Box::new(move |ui| { check(log("antes.jpg") && !ui.get_look_changed() && chosen(ui).is_none(), "recupera el fondo"); ui.invoke_look_tabbed(1) }), quiet);
+    step("aspecto-punteros", 9000, Box::new(|ui| { check(ui.get_samples().iter().all(|s| s.images.row_count() == 3), "enseña los punteros"); ui.invoke_choose_look("drawn:menta".into()) }), quiet);
+    step("", 9000, Box::new(|ui| { check(chosen(ui).as_deref() == Some("drawn:menta"), "pone unos punteros"); ui.invoke_restore_look() }), quiet);
+    step("", 9000, Box::new(|ui| { check(!ui.get_look_changed(), "recupera los punteros"); ui.invoke_look_tabbed(2) }), quiet);
+    step("aspecto-iconos", 9000, Box::new(|ui| ui.invoke_choose_look("drawn:cobre".into())), quiet);
+    let d = desk.clone();
+    step("", 9000, Box::new(move |ui| {
+        check(chosen(ui).as_deref() == Some("drawn:cobre") && d.join("desktop.ini").is_file() && fs::read_to_string(d.join("web.url")).unwrap() != url, "pone unos iconos");
+        ui.invoke_restore_look();
+    }), quiet);
+    step("aspecto-colores", 900, Box::new(move |ui| {
+        check(!desk.join("desktop.ini").exists() && fs::read_to_string(desk.join("web.url")).unwrap() == url, "recupera los iconos");
+        ui.invoke_look_tabbed(3);
+        ui.invoke_switch_colour("dark".into());
+    }), |_| false);
+    step("aspecto-claro", 9000, Box::new(|ui| {
+        check(ui.get_colours().row_data(0).unwrap().on && ui.get_look_changed(), "cambia los colores");
+        ui.invoke_restore_look();
+        ui.invoke_switch_theme();
+        ui.invoke_switch_language();
+        ui.window().set_size(LogicalSize::new(860.0, 580.0));
+        ui.invoke_look_tabbed(2);
+    }), |ui| !ui.get_dressing() && !ui.get_look_changed());
+    steps
+}
+
+fn shop_steps(home: PathBuf) -> VecDeque<Step> {
+    let mut steps: VecDeque<Step> = VecDeque::new();
+    let mut step = |name, wait, act: Act, until: fn(&MainWindow) -> bool| steps.push_back((name, wait, act, Some(Box::new(until))));
+    let quiet: fn(&MainWindow) -> bool = |ui| !ui.get_dressing() && ui.get_offers().iter().all(|o| !o.working);
+    step("tienda-fondos", 20000, Box::new(|ui| ui.invoke_go(7)), |ui| ui.get_offers().iter().filter(|o| o.has_preview).count() > 9);
+    step("", 700, Box::new(|ui| { check(ui.get_offers().row_count() > 9 && ui.get_shop_more(), "enseña fotos de Wikimedia"); ui.invoke_shop_tabbed(1) }), |_| false);
+    step("tienda-punteros", 20000, Box::new(|ui| {
+        check(ui.get_offers().row_count() == 10, "diez juegos de punteros");
+        ui.invoke_act_offer("punto-negro".into());
+        check(ui.get_offers().iter().any(|o| o.working), "avisa de que está descargando");
+    }), quiet);
+    step("", 9000, Box::new(move |ui| {
+        check(ui.get_offers().iter().any(|o| o.id == "punto-negro" && o.installed) && home.join("store").join("punto-negro").join("Arrow.cur").is_file(), "instala un juego");
+        ui.invoke_act_offer("punto-negro".into());
+    }), quiet);
+    step("", 9000, Box::new(|ui| { ui.invoke_go(6); ui.invoke_look_tabbed(1) }), |ui| !ui.get_look_loading() && ui.get_samples().row_count() > 7);
+    step("tienda-claro", 600, Box::new(|ui| {
+        check(chosen(ui).as_deref() == Some("pack:punto-negro") && ui.get_look_changed(), "lo usa y aparece en Personalizar");
+        ui.invoke_go(7);
+        ui.invoke_shop_tabbed(2);
+        ui.invoke_switch_theme();
+        ui.invoke_switch_language();
+        ui.window().set_size(LogicalSize::new(860.0, 580.0));
+    }), |_| false);
+    steps
+}
+
+fn update_steps() -> VecDeque<Step> {
+    let mut steps: VecDeque<Step> = VecDeque::new();
+    let mut step = |name, wait, act: Act, until: fn(&MainWindow) -> bool| steps.push_back((name, wait, act, Some(Box::new(until))));
+    step("versiones", 9000, Box::new(|ui| { ui.invoke_go(8); check(ui.get_updates().row_count() == 0 && !ui.get_checking(), "no busca hasta que se le pide"); ui.invoke_check_updates() }), |ui| !ui.get_checking() && ui.get_updates().row_count() > 0);
+    step("versiones-todas", 400, Box::new(|ui| { check(ui.get_updates().row_count() == 3, "enseña las versiones nuevas"); ui.invoke_update_app("".into()); check(ui.get_asking(), "pregunta antes") }), |_| false);
+    step("versiones-va", 300, Box::new(|ui| ui.invoke_answer(true)), |_| false);
+    step("versiones-fin", 9000, Box::new(|ui| check(ui.get_updating() && ui.get_updates().iter().any(|u| u.working), "dice cuál está actualizando")), |ui| !ui.get_updating() && !ui.get_checking());
+    step("", 300, Box::new(|ui| {
+        check(ui.get_question().title == "2 programas actualizados" && ui.get_question_items().row_count() == 1 && ui.get_updates().row_count() == 1, "cuenta lo que salió bien y lo que no");
+        ui.invoke_answer(true);
+    }), |_| false);
+    step("teclado", 900, Box::new(|ui| ui.invoke_go(9)), |_| false);
+    step("teclado-claro", 700, Box::new(|ui| {
+        println!("      teclado: {:?}", ui.get_keyboard());
+        ui.invoke_switch_theme();
+        ui.invoke_switch_language();
+        ui.window().set_size(LogicalSize::new(860.0, 580.0));
+    }), |_| false);
+    step("versiones-claro", 700, Box::new(|ui| ui.invoke_go(8)), |_| false);
+    steps
+}
+
 fn privacy_steps(home: PathBuf) -> VecDeque<Step> {
     let mut steps: VecDeque<Step> = VecDeque::new();
     let mut step = |name, wait, act: Act, until: fn(&MainWindow) -> bool| steps.push_back((name, wait, act, Some(Box::new(until))));
@@ -366,11 +462,7 @@ pub fn icon() {
         let image = slint::Image::load_from_svg_data(sized.as_bytes()).unwrap();
         let p = image.to_rgba8().expect("el SVG se puede dibujar");
         assert_eq!(p.width(), n);
-        let mut png = Vec::new();
-        let mut e = png::Encoder::new(&mut png, n, n);
-        e.set_color(png::ColorType::Rgba);
-        e.write_header().unwrap().write_image_data(p.as_bytes()).unwrap();
-        (n, png)
+        (n, crate::art::png(&p))
     }).into();
     let mut out: Vec<u8> = [0u16, 1, images.len() as u16].iter().flat_map(|x| x.to_le_bytes()).collect();
     let mut at = 6 + 16 * images.len() as u32;

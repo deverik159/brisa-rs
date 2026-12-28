@@ -1,0 +1,112 @@
+import { Theme, T } from "theme.slint";
+import { Card, Glyph, Press } from "widgets.slint";
+
+// Un fondo, un juego de punteros o uno de iconos.
+export struct Sample { id: string, name: string, images: [image], current: bool }
+// Algo de la tienda. action: lo que hace el botón.
+export struct Offer { id: string, name: string, credit: string, size: string, action: string, preview: image, has-preview: bool, installed: bool, working: bool }
+
+component Picture inherits Rectangle {
+    in property <[image]> images;
+    in property <bool> photo;
+    background: photo ? Theme.line : transparent;
+    clip: true;
+    if root.photo && root.images.length > 0: Image { source: root.images[0]; width: 100%; height: 100%; image-fit: cover; }
+    if !root.photo: HorizontalLayout {
+        alignment: center; spacing: 16px;
+        for picture in root.images: VerticalLayout { alignment: center; Image { source: picture; width: 46px; height: 46px; image-fit: contain; } }
+    }
+}
+
+component SampleView inherits Card {
+    in property <Sample> item;
+    in property <bool> photo;
+    in property <bool> enabled;
+    callback clicked;
+    border-width: item.current ? 2px : 1px;
+    border-color: item.current || press.hover ? Theme.copper : Theme.line;
+    animate border-color { duration: Theme.quick; }
+    Picture { x: 6px; y: 6px; width: parent.width - 12px; height: parent.height - 44px; border-radius: 9px; images: root.item.images; photo: root.photo; }
+    Text {
+        x: 14px; y: parent.height - 36px; height: 34px; width: parent.width - (root.item.current ? 44px : 28px);
+        text: root.item.name; color: Theme.text; font-weight: root.item.current ? 600 : 500; vertical-alignment: center; overflow: elide;
+    }
+    if root.item.current: Glyph { x: parent.width - 32px; y: parent.height - 35px; width: 20px; height: 32px; text: "\u{e73e}"; color: Theme.copper; font-size: 13px; }
+    press := Press {
+        width: 100%; height: 100%; radius: 14px; enabled: root.enabled;
+        label: root.item.name;
+        accessible-role: radio-button;
+        accessible-checkable: true;
+        accessible-checked: root.item.current;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component Samples inherits Rectangle {
+    in property <[Sample]> items;
+    in property <bool> photo;
+    in property <bool> enabled;
+    callback chosen(string);
+    property <length> gap: 12px;
+    property <int> columns: max(2, floor((root.width + gap) / (194px + gap)));
+    property <length> side: (root.width - gap * (columns - 1)) / columns;
+    property <length> tall: photo ? side * 0.5625 + 40px : 124px;
+    height: ceil(items.length / columns) * (tall + gap);
+    for item[i] in root.items: SampleView {
+        x: mod(i, root.columns) * (root.side + root.gap);
+        y: floor(i / root.columns) * (root.tall + root.gap);
+        width: root.side; height: root.tall;
+        item: item; photo: root.photo; enabled: root.enabled;
+        clicked => { root.chosen(item.id); }
+    }
+}
+
+component OfferView inherits Card {
+    in property <Offer> item;
+    in property <bool> photo;
+    callback act;
+    callback page;
+    clip: true;
+    if root.photo: Picture { x: 1px; y: 1px; width: parent.width - 2px; height: parent.height - 101px; photo: true; images: root.item.has-preview ? [root.item.preview] : []; }
+    if !root.photo && root.item.has-preview: Image { y: 14px; source: root.item.preview; }
+    Text { x: 16px; y: parent.height - 94px; width: parent.width - 32px; text: root.item.name; color: Theme.text; font-weight: 600; overflow: elide; }
+    author := Press {
+        x: 16px; y: parent.height - 73px; width: min(credit.preferred-width, parent.width - 32px); height: 18px; radius: 4px;
+        label: T.t("Ver la página del autor. ", "See the author's page. ") + root.item.credit;
+        clicked => { root.page(); }
+        credit := Text { width: 100%; text: root.item.credit; color: parent.hover ? Theme.copper : Theme.muted; font-size: 12px; overflow: elide; }
+    }
+    Rectangle {
+        x: 16px; y: parent.height - 46px; height: 32px; width: parent.width - 32px; border-radius: 9px;
+        background: root.item.installed ? Theme.copper : go.hover ? Theme.raised : transparent;
+        border-width: root.item.installed ? 0px : 1px;
+        border-color: go.hover ? Theme.copper : Theme.line;
+        opacity: root.item.working ? 0.6 : 1;
+        HorizontalLayout {
+            alignment: center; spacing: 8px;
+            Text { text: root.item.action; color: root.item.installed ? Theme.on-copper : Theme.text; font-weight: 600; font-size: 13px; vertical-alignment: center; }
+            if root.item.size != "": Text { text: root.item.size; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
+        }
+        go := Press { width: 100%; height: 100%; radius: 9px; enabled: !root.item.working; label: root.item.action + ": " + root.item.name + " " + root.item.size; clicked => { root.act(); } }
+    }
+}
+
+export component Offers inherits Rectangle {
+    in property <[Offer]> items;
+    in property <bool> photo;
+    callback act(string);
+    callback page(string);
+    property <length> gap: 12px;
+    property <int> columns: max(2, floor((root.width + gap) / (236px + gap)));
+    property <length> side: (root.width - gap * (columns - 1)) / columns;
+    property <length> tall: photo ? side * 0.5625 + 104px : 188px;
+    height: ceil(items.length / columns) * (tall + gap);
+    for item[i] in root.items: OfferView {
+        x: mod(i, root.columns) * (root.side + root.gap);
+        y: floor(i / root.columns) * (root.tall + root.gap);
+        width: root.side; height: root.tall;
+        item: item; photo: root.photo;
+        act => { root.act(item.id); }
+        page => { root.page(item.id); }
+    }
+}

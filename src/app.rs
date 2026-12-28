@@ -17,6 +17,15 @@ const APPS: ((&str, &str), (&str, &str)) = (("programa", "app"), ("programas", "
 enum Ask {
     Clean,
     Protect,
+    /// El Explorador.
+    Restart,
+    /// Los programas con estos identificadores.
+    Update(Vec<String>),
+    /// Abrir la página de la versión nueva de Brisa.
+    Release,
+    /// Abrir Brisa de nuevo desde el Explorador.
+    #[cfg_attr(feature = "shots", allow(dead_code))]
+    Reopen,
     Uninstall(Box<crate::programs::Program>),
     /// Mientras se espera a un desinstalador; decir que no deja de esperar.
     Waiting(Arc<AtomicBool>),
@@ -40,6 +49,9 @@ struct State {
     opened_programs: bool,
     startup: startup::Startup,
     privacy: privacy::Privacy,
+    looks: look::Looks,
+    shop: shop::Shop,
+    updates: updates::Updates,
 }
 
 type Shared = Rc<RefCell<State>>;
@@ -73,9 +85,12 @@ macro_rules! put {
     }};
 }
 
+mod look;
 mod privacy;
+mod shop;
 mod startup;
 mod uninstall;
+mod updates;
 
 impl State {
     fn ui(&self) -> MainWindow {
@@ -277,6 +292,9 @@ impl State {
         self.show_left();
         self.show_startup();
         self.show_privacy();
+        self.show_look();
+        self.show_shop();
+        self.show_updates();
         paint_frame(&ui);
     }
 
@@ -477,12 +495,39 @@ pub fn use_rules(rules: Vec<Category>) {
     });
 }
 
+/// Abierta dentro de otra aplicación, los cambios podrían no llegar a Windows.
+#[cfg_attr(feature = "shots", allow(dead_code))]
+pub fn check_launch() {
+    if sys::is_admin() || !sys::inside_store_app() {
+        return;
+    }
+    with_state(|s| {
+        let mut s = s.borrow_mut();
+        let l = s.lang;
+        let q = Question {
+            title: l.pick("Ábrela desde Windows", "Open it from Windows").into(),
+            text: l.pick("Brisa se abrió desde otra aplicación y Windows puede aislar los cambios que hagas. Ábrela de nuevo para que se apliquen de verdad.", "Brisa was opened from another app, and Windows may isolate the changes you make. Open it again so they really apply.").into(),
+            ok: l.pick("Abrir de nuevo", "Open again").into(),
+            cancel: l.pick("Seguir así", "Carry on").into(),
+            ..Default::default()
+        };
+        s.ask(q, vec![], Ask::Reopen);
+    });
+}
+fn reopen(s: &Shared) {
+    let explorer = sys::folders().windows.join("explorer.exe");
+    if let Ok(me) = std::env::current_exe()
+        && sys::shell_open(&explorer.to_string_lossy(), Some(&format!("\"{}\"", me.display())), windows::core::PCWSTR::null()).is_ok() {
+            let _ = s.borrow().ui().hide();
+        }
+}
+
 pub fn build(home: PathBuf) -> Result<MainWindow, slint::PlatformError> {
     let ui = MainWindow::new()?;
     let mut s = State {
         ui: ui.as_weak(), home, lang: if sys::speaks_spanish() { Lang::Es } else { Lang::En }, dark: true,
         apps: Vec::new(), icons: Vec::new(), loaded: false, loading: false, rules: clean::catalogue(), scanned: false, note: None,
-        pending: None, uninstaller: Default::default(), opened_programs: false, startup: Default::default(), privacy: Default::default(),
+        pending: None, uninstaller: Default::default(), opened_programs: false, startup: Default::default(), privacy: Default::default(), looks: Default::default(), shop: Default::default(), updates: Default::default(),
     };
     for line in s.lines("settings.txt") {
         match line.trim() {
@@ -527,6 +572,19 @@ pub fn build(home: PathBuf) -> Result<MainWindow, slint::PlatformError> {
         if page == 5 {
             privacy::load(&s);
         }
+        if page == 6 {
+            look::load(&s);
+        }
+        if page == 7 {
+            shop::load(&s);
+        }
+        // Los iconos salen del Lanzador, que puede haber llegado después.
+        if page == 8 {
+            s.borrow().show_updates();
+        }
+        if page == 9 {
+            updates::find_keyboard(&s);
+        }
     });
     on!(on_open, |s, id| { let i = s.borrow().position(&id); if let Some(i) = i { s.borrow_mut().open(i) } });
     on!(on_open_first, |s| {
@@ -564,6 +622,10 @@ pub fn build(home: PathBuf) -> Result<MainWindow, slint::PlatformError> {
         match pending {
             Some(Ask::Clean) if yes => clean(&s),
             Some(Ask::Protect) if yes => privacy::all(&s),
+            Some(Ask::Restart) if yes => look::restart(&s),
+            Some(Ask::Update(ids)) if yes => updates::install(&s, ids),
+            Some(Ask::Release) if yes => { let _ = sys::shell_open(crate::updates::PAGE, None, windows::core::PCWSTR::null()); }
+            Some(Ask::Reopen) if yes => reopen(&s),
             Some(Ask::Uninstall(p)) if yes => uninstall::uninstall(&s, *p),
             Some(Ask::Waiting(stop)) => stop.store(true, Ordering::Relaxed),
             _ => {}
@@ -581,6 +643,33 @@ pub fn build(home: PathBuf) -> Result<MainWindow, slint::PlatformError> {
     on!(on_left_close, |s| uninstall::close(&s));
     on!(on_switch_protection, |s, id| privacy::switch(&s, &id));
     on!(on_protect_all, |s| privacy::ask_all(&s));
+    on!(on_look_tabbed, |s, i| { s.borrow().ui().set_look_tab(i); look::load(&s) });
+    on!(on_choose_look, |s, id| look::choose(&s, &id));
+    on!(on_restore_look, |s| look::restore(&s));
+    on!(on_pick_look, |s| look::pick(&s));
+    on!(on_place_wallpaper, |s, p| look::position(&s, p));
+    on!(on_switch_colour, |s, id| look::colour(&s, &id));
+    on!(on_more_colours, |_s| { let _ = sys::shell_open("ms-settings:colors", None, windows::core::PCWSTR::null()); });
+    on!(on_switch_scope, |s, i| {
+        let mut s = s.borrow_mut();
+        let k = &mut s.looks.scope;
+        let one = match i { 0 => &mut k.folders, 1 => &mut k.shortcuts, _ => &mut k.pc };
+        *one = !*one;
+        s.show_look();
+    });
+    on!(on_restart_explorer, |s| look::ask_restart(&s));
+    on!(on_shop_tabbed, |s, i| shop::tab(&s, i));
+    on!(on_shop_topic_chosen, |s, i| shop::topic(&s, i));
+    on!(on_shop_next, |s| shop::more(&s));
+    on!(on_act_offer, |s, id| shop::act(&s, &id));
+    on!(on_open_offer, |s, id| shop::page(&s, &id));
+    on!(on_check_updates, |s| updates::check(&s));
+    on!(on_update_app, |s, id| updates::ask(&s, &id));
+    on!(on_stop_updates, |s| updates::stop(&s));
+    on!(on_switch_updates_auto, |s| updates::switch_auto(&s));
+    on!(on_check_brisa, |s| updates::brisa(&s));
+    on!(on_find_keyboard, |s| updates::find_keyboard(&s));
+    on!(on_open_hub, |s| updates::open_hub(&s));
     on!(on_reload_startup, |s| startup::load(&s));
     on!(on_switch_starter, |s, id| startup::switch(&s, &id));
     on!(on_reveal_starter, |s, id| startup::reveal(&s, &id));
@@ -594,6 +683,7 @@ pub fn build(home: PathBuf) -> Result<MainWindow, slint::PlatformError> {
     on!(on_elevate, |s| if sys::relaunch_as_admin() { let _ = s.borrow().ui().hide(); });
 
     load_apps(&state);
+    updates::start(&state);
     Ok(ui)
 }
 

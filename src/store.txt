@@ -1,0 +1,87 @@
+#bibata-negro|cursor|Bibata negro|Bibata black|ful1e5|GPL-3.0|https://github.com/ful1e5/Bibata_Cursor
+zip|https://github.com/ful1e5/Bibata_Cursor/releases/download/v2.0.7/Bibata-Modern-Classic-Windows.zip|b98eca4077d6e7796ff7e710e4d220ca13439f1118160d1e7b3db9e91fdec2be|11131753
+#bibata-blanco|cursor|Bibata blanco|Bibata white|ful1e5|GPL-3.0|https://github.com/ful1e5/Bibata_Cursor
+zip|https://github.com/ful1e5/Bibata_Cursor/releases/download/v2.0.7/Bibata-Modern-Ice-Windows.zip|0045e40324da5b540b3bee260f53d0792df62be9cdef91655a024ae9f151bd04|10277542
+#bibata-ambar|cursor|Bibata ámbar|Bibata amber|ful1e5|GPL-3.0|https://github.com/ful1e5/Bibata_Cursor
+zip|https://github.com/ful1e5/Bibata_Cursor/releases/download/v2.0.7/Bibata-Modern-Amber-Windows.zip|5151e0f8648d00fb734fea501def12b5cc1fbc65ba12a6e28db2e1295ebf8961|11979435
+#breezex-oscuro|cursor|BreezeX oscuro|BreezeX dark|ful1e5|GPL-3.0|https://github.com/ful1e5/BreezeX_Cursor
+zip|https://github.com/ful1e5/BreezeX_Cursor/releases/download/v2.0.1/BreezeX-Dark-Windows.zip|b678c0650257a3286a02ab73d0e2c10c05fa5e81fcd9b9b9c7e006306f1dabd7|10045710
+#breezex-claro|cursor|BreezeX claro|BreezeX light|ful1e5|GPL-3.0|https://github.com/ful1e5/BreezeX_Cursor
+zip|https://github.com/ful1e5/BreezeX_Cursor/releases/download/v2.0.1/BreezeX-Light-Windows.zip|743ef8050af98730fa370a40ff2040c3c4524e250b8e1642e4d09d7c9fc784ba|10957095
+#fuchsia|cursor|Fuchsia|Fuchsia|ful1e5|GPL-3.0|https://github.com/ful1e5/fuchsia-cursor
+zip|https://github.com/ful1e5/fuchsia-cursor/releases/download/v2.0.1/Fuchsia-Windows.zip|4abdbadb36e0a24410792a8f372a3eaacf9b08f63c4a0ad29170c89e8e435c68|9102015
+#fuchsia-pop|cursor|Fuchsia Pop|Fuchsia Pop|ful1e5|GPL-3.0|https://github.com/ful1e5/fuchsia-cursor
+zip|https://github.com/ful1e5/fuchsia-cursor/releases/download/v2.0.1/Fuchsia-Pop-Windows.zip|7b1064c600f1fa7a843ef1348f8f0b9eb60ce4bd4926d9a604812a54a7b3a052|9376935
+#punto-negro|cursor|GoogleDot negro|GoogleDot black|ful1e5|GPL-3.0|https://github.com/ful1e5/Google_Cursor
+zip|https://github.com/ful1e5/Google_Cursor/releases/download/v2.0.0/GoogleDot-Black-Windows.zip|10876e7c232e19e0805aba1aa2ca4393d047e8091cf3fe0266db567078bf2a71|897098
+#punto-azul|cursor|GoogleDot azul|GoogleDot blue|ful1e5|GPL-3.0|https://github.com/ful1e5/Google_Cursor
+zip|https://github.com/ful1e5/Google_Cursor/releases/download/v2.0.0/GoogleDot-Blue-Windows.zip|0fbecb1659e2c01ff6f5028aff29b0696e2b01b39a81f084f7e713b92443baf3|906807
+#punto-rojo|cursor|GoogleDot rojo|GoogleDot red|ful1e5|GPL-3.0|https://github.com/ful1e5/Google_Cursor
+zip|https://github.com/ful1e5/Google_Cursor/releases/download/v2.0.0/GoogleDot-Red-Windows.zip|650736629eeccf5a8ec8bb4466243e90e077a24a0e6fca6ca77da1a183f94edd|801323
+#fluent-3d|icono|Fluent 3D|Fluent 3D|Microsoft|MIT|https://github.com/microsoft/fluentui-emoji
+Equipo|https://raw.githubusercontent.com/microsoft/fluentui-emoji/1ffb34c752ecf5d402f04cfb4b392c77f57c54bc/assets/Desktop%20computer/3D/desktop_computer_3d.png|f0ec12ccf1e9a2ff83f95cd8ba85e357e401d8dcdbc6bae596d23d77be7f74da|35207
+Usuario|https://raw.githubusercontent.com/microsoft/fluentui-emoji/1ffb34c752ecf5d402f04cfb4b392c77f57c54bc/assets/Bust%20in%20silhouette/3D/bust_in_silhouette_3d.png|4fe6381e0754dd1f9096fe8d0c99ca9ec7e238c43ccf0b45501f8e154a77ff56|28303
+Red|https://raw.githubusercontent.com/microsoft/fluentui-emoji/1ffb34c752ecf5d402f04cfb4b392c77f57c54bc/assets/Globe%20with%20meridians/3D/globe_with_meridians_3d.png|4a9f820aa69194995d91c6a23432814d67ea6740acc9939eadcc8d6ad1b90546|50091
+Vacia|https://raw.githubusercontent.com/microsoft/fluentui-emoji/1ffb34c752ecf5d402f04cfb4b392c77f57c54bc/assets/Wastebasket/3D/wastebasket_3d.png|3aa2d93f1d14e504675da7952e3d10114036004f458d617f5f46b744235b328c|50534
+Disco|https://raw.githubusercontent.com/microsoft/fluentui-emoji/1ffb34c752ecf5d402f04cfb4b392c77f57c54bc/assets/Computer%20disk/3D/computer_disk_3d.png|ce5f8820c0e51498fe4e760559d5ed9b4631c1f43a0b3f2c40de5a021de4e967|37793
+Carpeta|https://raw.githubusercontent.com/microsoft/fluentui-emoji/1ffb34c752ecf5d402f04cfb4b392c77f57c54bc/assets/File%20folder/3D/file_folder_3d.png|d07ff91df2a4ad9f08e281e9b99ad66924b6db0c0afd2a938feca4dd6b7a9039|19579
+Escritorio|https://raw.githubusercontent.com/microsoft/fluentui-emoji/1ffb34c752ecf5d402f04cfb4b392c77f57c54bc/assets/Laptop/3D/laptop_3d.png|3b8a267f6c3d2721af925782bdbc11c4e1bc9ae806c5c875557b100393665aab|29028
+Descargas|https://raw.githubusercontent.com/microsoft/fluentui-emoji/1ffb34c752ecf5d402f04cfb4b392c77f57c54bc/assets/Inbox%20tray/3D/inbox_tray_3d.png|a2b6a259ec8cc69aba97b26bbe1c82ee6e96f43ecec27811972b0e0a4215d55c|26804
+Documentos|https://raw.githubusercontent.com/microsoft/fluentui-emoji/1ffb34c752ecf5d402f04cfb4b392c77f57c54bc/assets/Page%20facing%20up/3D/page_facing_up_3d.png|f212d11ed09cfef2ca9cfd3b6b35b29ad7a57eb677aa6611fe284763303a1c57|24777
+Imagenes|https://raw.githubusercontent.com/microsoft/fluentui-emoji/1ffb34c752ecf5d402f04cfb4b392c77f57c54bc/assets/Framed%20picture/3D/framed_picture_3d.png|e70eeb3cd3b5c8bd6633a9ddf0c5f0bb7e0c4be45c89b9b2aad689276aad35bc|39073
+Musica|https://raw.githubusercontent.com/microsoft/fluentui-emoji/1ffb34c752ecf5d402f04cfb4b392c77f57c54bc/assets/Musical%20notes/3D/musical_notes_3d.png|72bd5c2870b7bcad31bb591a789107c92825b7dd844006366e6fc4e1fa31ab36|29610
+Videos|https://raw.githubusercontent.com/microsoft/fluentui-emoji/1ffb34c752ecf5d402f04cfb4b392c77f57c54bc/assets/Clapper%20board/3D/clapper_board_3d.png|1a6e2d6681865c8834b29576398f82045b170177e4e745d7bce210e80cc98561|29193
+#oxygen|icono|Oxygen|Oxygen|KDE|LGPL-3.0|https://github.com/KDE/oxygen-icons
+Equipo|https://raw.githubusercontent.com/KDE/oxygen-icons/afb80e6930b130116ea379c9f1867fac8ebb9665/256x256/devices/computer.png|b28b49b7fc3e0e21741de5e1b819cc00efea0884965ff105a735414639994a1b|31482
+Usuario|https://raw.githubusercontent.com/KDE/oxygen-icons/afb80e6930b130116ea379c9f1867fac8ebb9665/256x256/places/user-home.png|9b6130015631530ce08aeff3c488481ccb00b4ca6abc290e8391bfb6af77448a|74475
+Red|https://raw.githubusercontent.com/KDE/oxygen-icons/afb80e6930b130116ea379c9f1867fac8ebb9665/256x256/places/network-workgroup.png|e4bc64453b8bf84f46147087fdecc5d8ce0ed73f7cbfb8b941b7bc6ad07c2728|58554
+Vacia|https://raw.githubusercontent.com/KDE/oxygen-icons/afb80e6930b130116ea379c9f1867fac8ebb9665/256x256/places/user-trash.png|797be80af9169fd75df899bdbc476acea608bc0e0ded27d885bfef5d8894604b|23794
+Disco|https://raw.githubusercontent.com/KDE/oxygen-icons/afb80e6930b130116ea379c9f1867fac8ebb9665/256x256/devices/drive-harddisk.png|cb9e5cf21362bd9287c8d48528b6bfa69ff5c954f378c3c5ed5ecea8461605a8|24099
+Carpeta|https://raw.githubusercontent.com/KDE/oxygen-icons/afb80e6930b130116ea379c9f1867fac8ebb9665/256x256/places/folder-blue.png|c96a6c2c45c28c3a58a85fee2ff08036e5f46630d1b3df5f80537f45da1369ff|73162
+Escritorio|https://raw.githubusercontent.com/KDE/oxygen-icons/afb80e6930b130116ea379c9f1867fac8ebb9665/256x256/places/user-desktop.png|fa8da073702b9cbe744dc9e5cb6fe8854fda08e1313e63833b99f955ed611497|28708
+Descargas|https://raw.githubusercontent.com/KDE/oxygen-icons/afb80e6930b130116ea379c9f1867fac8ebb9665/256x256/places/folder-downloads.png|abd95f5f03b7d55abbb3e12d2bbfaf603232ff4112ea2bad2d28596170ac225a|74707
+Documentos|https://raw.githubusercontent.com/KDE/oxygen-icons/afb80e6930b130116ea379c9f1867fac8ebb9665/256x256/places/folder-documents.png|29d2c937d3674ceebb693f4ce1b4432aa7af64553e00ee2718e984d4799dc918|67665
+Imagenes|https://raw.githubusercontent.com/KDE/oxygen-icons/afb80e6930b130116ea379c9f1867fac8ebb9665/256x256/places/folder-image.png|9385116f09876d16acb364881563bb3e1aca4d2560bd6c5e6e957cb19105b7ca|72573
+Musica|https://raw.githubusercontent.com/KDE/oxygen-icons/afb80e6930b130116ea379c9f1867fac8ebb9665/256x256/places/folder-sound.png|64fa1fd7137640c3b7cd5d0fa362f458fabe6fcb0cdf8715d5a9415b634cd4d3|78969
+Videos|https://raw.githubusercontent.com/KDE/oxygen-icons/afb80e6930b130116ea379c9f1867fac8ebb9665/256x256/places/folder-video.png|25735ec3f062d4c96a748af44758b8ce26d57a9921170b0ea7241d710133f576|75770
+Llena|https://raw.githubusercontent.com/KDE/oxygen-icons/afb80e6930b130116ea379c9f1867fac8ebb9665/256x256/status/user-trash-full.png|84b60624be076d7fe5dd0ae22be4e0ff426d85ce17d64e713d5552c26209ff03|32996
+#oxygen-verde|icono|Oxygen verde|Oxygen green|KDE|LGPL-3.0|https://github.com/KDE/oxygen-icons
+Carpeta|https://raw.githubusercontent.com/KDE/oxygen-icons/afb80e6930b130116ea379c9f1867fac8ebb9665/256x256/places/folder-green.png|cb4774f5607528ee8abd34c3b1312c9a0c79fe6e68e804163f544d35d0eed177|72640
+Equipo|https://raw.githubusercontent.com/KDE/oxygen-icons/afb80e6930b130116ea379c9f1867fac8ebb9665/256x256/devices/computer.png|b28b49b7fc3e0e21741de5e1b819cc00efea0884965ff105a735414639994a1b|31482
+Usuario|https://raw.githubusercontent.com/KDE/oxygen-icons/afb80e6930b130116ea379c9f1867fac8ebb9665/256x256/places/user-home.png|9b6130015631530ce08aeff3c488481ccb00b4ca6abc290e8391bfb6af77448a|74475
+Red|https://raw.githubusercontent.com/KDE/oxygen-icons/afb80e6930b130116ea379c9f1867fac8ebb9665/256x256/places/network-workgroup.png|e4bc64453b8bf84f46147087fdecc5d8ce0ed73f7cbfb8b941b7bc6ad07c2728|58554
+Vacia|https://raw.githubusercontent.com/KDE/oxygen-icons/afb80e6930b130116ea379c9f1867fac8ebb9665/256x256/places/user-trash.png|797be80af9169fd75df899bdbc476acea608bc0e0ded27d885bfef5d8894604b|23794
+Llena|https://raw.githubusercontent.com/KDE/oxygen-icons/afb80e6930b130116ea379c9f1867fac8ebb9665/256x256/status/user-trash-full.png|84b60624be076d7fe5dd0ae22be4e0ff426d85ce17d64e713d5552c26209ff03|32996
+Disco|https://raw.githubusercontent.com/KDE/oxygen-icons/afb80e6930b130116ea379c9f1867fac8ebb9665/256x256/devices/drive-harddisk.png|cb9e5cf21362bd9287c8d48528b6bfa69ff5c954f378c3c5ed5ecea8461605a8|24099
+#oxygen-naranja|icono|Oxygen naranja|Oxygen orange|KDE|LGPL-3.0|https://github.com/KDE/oxygen-icons
+Carpeta|https://raw.githubusercontent.com/KDE/oxygen-icons/afb80e6930b130116ea379c9f1867fac8ebb9665/256x256/places/folder-orange.png|4637775b802abdbe10d41440245c1c96c6c4b3573478b9a6d642429aaf916935|74673
+Equipo|https://raw.githubusercontent.com/KDE/oxygen-icons/afb80e6930b130116ea379c9f1867fac8ebb9665/256x256/devices/computer.png|b28b49b7fc3e0e21741de5e1b819cc00efea0884965ff105a735414639994a1b|31482
+Usuario|https://raw.githubusercontent.com/KDE/oxygen-icons/afb80e6930b130116ea379c9f1867fac8ebb9665/256x256/places/user-home.png|9b6130015631530ce08aeff3c488481ccb00b4ca6abc290e8391bfb6af77448a|74475
+Red|https://raw.githubusercontent.com/KDE/oxygen-icons/afb80e6930b130116ea379c9f1867fac8ebb9665/256x256/places/network-workgroup.png|e4bc64453b8bf84f46147087fdecc5d8ce0ed73f7cbfb8b941b7bc6ad07c2728|58554
+Vacia|https://raw.githubusercontent.com/KDE/oxygen-icons/afb80e6930b130116ea379c9f1867fac8ebb9665/256x256/places/user-trash.png|797be80af9169fd75df899bdbc476acea608bc0e0ded27d885bfef5d8894604b|23794
+Llena|https://raw.githubusercontent.com/KDE/oxygen-icons/afb80e6930b130116ea379c9f1867fac8ebb9665/256x256/status/user-trash-full.png|84b60624be076d7fe5dd0ae22be4e0ff426d85ce17d64e713d5552c26209ff03|32996
+Disco|https://raw.githubusercontent.com/KDE/oxygen-icons/afb80e6930b130116ea379c9f1867fac8ebb9665/256x256/devices/drive-harddisk.png|cb9e5cf21362bd9287c8d48528b6bfa69ff5c954f378c3c5ed5ecea8461605a8|24099
+#oxygen-violeta|icono|Oxygen violeta|Oxygen violet|KDE|LGPL-3.0|https://github.com/KDE/oxygen-icons
+Carpeta|https://raw.githubusercontent.com/KDE/oxygen-icons/afb80e6930b130116ea379c9f1867fac8ebb9665/256x256/places/folder-violet.png|07f0e62d2908a486555212d89ac071f51eafe9b0091ccaf1fc81af32b49955a2|65881
+Equipo|https://raw.githubusercontent.com/KDE/oxygen-icons/afb80e6930b130116ea379c9f1867fac8ebb9665/256x256/devices/computer.png|b28b49b7fc3e0e21741de5e1b819cc00efea0884965ff105a735414639994a1b|31482
+Usuario|https://raw.githubusercontent.com/KDE/oxygen-icons/afb80e6930b130116ea379c9f1867fac8ebb9665/256x256/places/user-home.png|9b6130015631530ce08aeff3c488481ccb00b4ca6abc290e8391bfb6af77448a|74475
+Red|https://raw.githubusercontent.com/KDE/oxygen-icons/afb80e6930b130116ea379c9f1867fac8ebb9665/256x256/places/network-workgroup.png|e4bc64453b8bf84f46147087fdecc5d8ce0ed73f7cbfb8b941b7bc6ad07c2728|58554
+Vacia|https://raw.githubusercontent.com/KDE/oxygen-icons/afb80e6930b130116ea379c9f1867fac8ebb9665/256x256/places/user-trash.png|797be80af9169fd75df899bdbc476acea608bc0e0ded27d885bfef5d8894604b|23794
+Llena|https://raw.githubusercontent.com/KDE/oxygen-icons/afb80e6930b130116ea379c9f1867fac8ebb9665/256x256/status/user-trash-full.png|84b60624be076d7fe5dd0ae22be4e0ff426d85ce17d64e713d5552c26209ff03|32996
+Disco|https://raw.githubusercontent.com/KDE/oxygen-icons/afb80e6930b130116ea379c9f1867fac8ebb9665/256x256/devices/drive-harddisk.png|cb9e5cf21362bd9287c8d48528b6bfa69ff5c954f378c3c5ed5ecea8461605a8|24099
+#oxygen-negro|icono|Oxygen negro|Oxygen black|KDE|LGPL-3.0|https://github.com/KDE/oxygen-icons
+Carpeta|https://raw.githubusercontent.com/KDE/oxygen-icons/afb80e6930b130116ea379c9f1867fac8ebb9665/256x256/places/folder-black.png|6f4e7f267396ae86fda6e814f946eddbc9d459248f8c04b8790a6000c7f12411|62179
+Equipo|https://raw.githubusercontent.com/KDE/oxygen-icons/afb80e6930b130116ea379c9f1867fac8ebb9665/256x256/devices/computer.png|b28b49b7fc3e0e21741de5e1b819cc00efea0884965ff105a735414639994a1b|31482
+Usuario|https://raw.githubusercontent.com/KDE/oxygen-icons/afb80e6930b130116ea379c9f1867fac8ebb9665/256x256/places/user-home.png|9b6130015631530ce08aeff3c488481ccb00b4ca6abc290e8391bfb6af77448a|74475
+Red|https://raw.githubusercontent.com/KDE/oxygen-icons/afb80e6930b130116ea379c9f1867fac8ebb9665/256x256/places/network-workgroup.png|e4bc64453b8bf84f46147087fdecc5d8ce0ed73f7cbfb8b941b7bc6ad07c2728|58554
+Vacia|https://raw.githubusercontent.com/KDE/oxygen-icons/afb80e6930b130116ea379c9f1867fac8ebb9665/256x256/places/user-trash.png|797be80af9169fd75df899bdbc476acea608bc0e0ded27d885bfef5d8894604b|23794
+Llena|https://raw.githubusercontent.com/KDE/oxygen-icons/afb80e6930b130116ea379c9f1867fac8ebb9665/256x256/status/user-trash-full.png|84b60624be076d7fe5dd0ae22be4e0ff426d85ce17d64e713d5552c26209ff03|32996
+Disco|https://raw.githubusercontent.com/KDE/oxygen-icons/afb80e6930b130116ea379c9f1867fac8ebb9665/256x256/devices/drive-harddisk.png|cb9e5cf21362bd9287c8d48528b6bfa69ff5c954f378c3c5ed5ecea8461605a8|24099
+#carpetas-11|icono|Carpetas estilo 11|11-style folders|sameerasw|CC0|https://github.com/sameerasw/folder-icons
+Usuario|https://raw.githubusercontent.com/sameerasw/folder-icons/55ad55d68d6ed8bd6de053cb34063e725dd05c9b/ICO/user.ico|81a69f7d5691151f54a84973b8cad3714e07b961d103ed4df6b3353487a16292|145711
+Escritorio|https://raw.githubusercontent.com/sameerasw/folder-icons/55ad55d68d6ed8bd6de053cb34063e725dd05c9b/ICO/desktop-computer.ico|3f161a4c7f4afc526419c1a76e4eba47592741e8abcf30cfd1a4840ce81d7b2e|144607
+Descargas|https://raw.githubusercontent.com/sameerasw/folder-icons/55ad55d68d6ed8bd6de053cb34063e725dd05c9b/ICO/downloads.ico|def112ae37a66295bbcd72cf5c079424f57b1a9de82225dd738c6006793e3e50|4260
+Documentos|https://raw.githubusercontent.com/sameerasw/folder-icons/55ad55d68d6ed8bd6de053cb34063e725dd05c9b/ICO/documents.ico|338489970d2aeb25d4193ede45e129a9d8283896efece75093521369ffa265f4|4033
+Imagenes|https://raw.githubusercontent.com/sameerasw/folder-icons/55ad55d68d6ed8bd6de053cb34063e725dd05c9b/ICO/pictures.ico|1321c251c997b7be293b883c2ea0d514104c2af315b5b615fd50c026ad4a22af|5626
+Musica|https://raw.githubusercontent.com/sameerasw/folder-icons/55ad55d68d6ed8bd6de053cb34063e725dd05c9b/ICO/music.ico|83c86206cda861d6f0a4f711cf41c193c1086915b75a49e5bb06ecb0d33ff09d|145516
+Videos|https://raw.githubusercontent.com/sameerasw/folder-icons/55ad55d68d6ed8bd6de053cb34063e725dd05c9b/ICO/videos.ico|ec5cec61c7a0945ddcf0e1b32ce9c9796b5d1f5417c01d28498e1b1ec9071042|144977

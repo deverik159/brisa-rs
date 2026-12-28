@@ -543,7 +543,8 @@ dependencies = [
 name = "brisa"
 version = "0.3.0"
 dependencies = [
- "png",
+ "image",
+ "miniz_oxide 0.8.9",
  "raw-window-handle",
  "regex-lite",
  "slint",

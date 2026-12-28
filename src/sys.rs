@@ -11,6 +11,7 @@ use windows::{
         System::{
             Com::{CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, IPersistFile, STGM_READ},
             Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS},
+            RemoteDesktop::ProcessIdToSessionId,
             Services::*,
             Threading::{GetCurrentProcess, GetExitCodeProcess, INFINITE, OpenProcessToken, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW, WaitForSingleObject},
         },
@@ -86,6 +87,16 @@ pub fn folders() -> &'static Folders {
     })
 }
 
+/// Las carpetas personales que tienen icono propio.
+pub fn icon_folders() -> Vec<(&'static str, PathBuf)> {
+    [("Escritorio", &FOLDERID_Desktop), ("Descargas", &FOLDERID_Downloads), ("Documentos", &FOLDERID_Documents), ("Imagenes", &FOLDERID_Pictures), ("Musica", &FOLDERID_Music), ("Videos", &FOLDERID_Videos)]
+        .into_iter().filter_map(|(n, id)| Some((n, known(id)?))).collect()
+}
+/// El escritorio propio y el de todos.
+pub fn desktops() -> Vec<PathBuf> {
+    [&FOLDERID_Desktop, &FOLDERID_PublicDesktop].into_iter().filter_map(known).collect()
+}
+
 pub fn is_admin() -> bool {
     static A: OnceLock<bool> = OnceLock::new();
     *A.get_or_init(|| unsafe { IsUserAnAdmin() }.as_bool())
@@ -137,9 +148,33 @@ fn processes() -> Vec<(u32, String)> {
     list
 }
 
+/// Los que se llaman así en la sesión de esta persona.
+pub fn own_processes(exe: &str) -> Vec<u32> {
+    let session = |id: u32| { let mut s = 0; unsafe { ProcessIdToSessionId(id, &mut s) }.ok().map(|()| s) };
+    let mine = session(std::process::id());
+    processes().into_iter().filter(|(id, name)| name.eq_ignore_ascii_case(exe) && session(*id) == mine).map(|p| p.0).collect()
+}
+
 /// Texto hasta el primer cero.
 fn text(s: &[u16]) -> String {
     String::from_utf16_lossy(&s[..s.iter().position(|c| *c == 0).unwrap_or(s.len())])
+}
+
+/// Abierta desde una aplicación de la Store, Windows puede guardar los cambios en una copia aislada de esa aplicación.
+pub fn inside_store_app() -> bool {
+    let me = std::process::id();
+    let parent = unsafe {
+        let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return false };
+        let mut e = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let (mut more, mut found) = (Process32FirstW(snap, &mut e).is_ok(), None);
+        while more && found.is_none() {
+            found = (e.th32ProcessID == me).then_some(e.th32ParentProcessID);
+            more = Process32NextW(snap, &mut e).is_ok();
+        }
+        let _ = CloseHandle(snap);
+        found
+    };
+    parent.and_then(process_file).is_some_and(|f| f.to_lowercase().contains(r"\windowsapps\"))
 }
 
 pub fn is_running(exe: &str) -> bool {
@@ -148,14 +183,17 @@ pub fn is_running(exe: &str) -> bool {
 
 /// Ruta completa de los programas abiertos que Windows deja consultar.
 pub fn running_files() -> Vec<String> {
-    let path = |(id, _): (u32, String)| unsafe {
+    processes().into_iter().filter_map(|(id, _)| process_file(id)).collect()
+}
+
+fn process_file(id: u32) -> Option<String> {
+    unsafe {
         let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, id).ok()?;
         let (mut buffer, mut n) = (vec![0u16; 32768], 32768);
         let r = QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, PWSTR(buffer.as_mut_ptr()), &mut n);
         let _ = CloseHandle(p);
         r.ok().map(|()| String::from_utf16_lossy(&buffer[..n as usize]))
-    };
-    processes().into_iter().filter_map(path).collect()
+    }
 }
 
 /// Sustituye las variables como %ProgramFiles%; deja igual las que no existen.

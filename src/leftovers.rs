@@ -502,7 +502,7 @@ pub fn purge_test_items(tag: &str) -> usize {
 }
 
 #[cfg(test)]
-fn make_shortcut(path: &str, target: &str) {
+pub fn make_shortcut(path: &str, target: &str) {
     use windows::{Win32::{System::Com::*, UI::Shell::{IShellLinkW, ShellLink}}, core::{HSTRING, Interface}};
     let _com = sys::Com::new();
     unsafe {
