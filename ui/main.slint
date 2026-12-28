@@ -347,7 +347,7 @@ component LeftView inherits Rectangle {
     if root.item.kind != 2: HorizontalLayout {
         padding-left: 46px + root.item.depth * 24px; padding-right: 52px; spacing: 12px;
         VerticalLayout { alignment: center; Box { state: root.item.check; } }
-        Glyph { text: root.item.kind == 1 ? "\u{e8b7}" : "\u{e8a5}"; color: root.item.kind == 1 ? Theme.copper : Theme.muted; font-size: 15px; }
+        Glyph { text: root.item.kind == 1 ? "\u{e8b7}" : root.item.kind == 3 ? "\u{e713}" : "\u{e8a5}"; color: root.item.kind == 1 ? Theme.copper : Theme.muted; font-size: 15px; }
         VerticalLayout {
             alignment: center; horizontal-stretch: 1; spacing: 1px;
             Text { text: root.item.name; color: Theme.text; font-weight: root.top ? 600 : 400; overflow: elide; }
@@ -372,7 +372,7 @@ component LeftView inherits Rectangle {
         clicked => { root.unfold(); }
         Glyph { width: 100%; height: 100%; text: root.item.open ? "\u{e70d}" : "\u{e76c}"; font-size: 11px; color: parent.hover ? Theme.copper : Theme.muted; }
     }
-    if root.item.kind != 2: Press {
+    if root.item.kind != 2 && root.item.kind != 3: Press {
         x: parent.width - 42px; width: 30px; height: 30px; radius: 8px;
         opacity: press.hover || self.hover || self.focused ? 1 : 0.0;
         label: T.t("Mostrar en el Explorador: ", "Show in Explorer: ") + root.item.name;
@@ -742,7 +742,7 @@ export component MainWindow inherits Window {
                 padding: 36px; padding-bottom: 24px; padding-right: 22px; spacing: 16px;
                 Title {
                     text: root.left-title;
-                    note: T.t("Abre cada carpeta y revisa archivo por archivo. Los datos y la configuración llegan sin marcar, por si vuelves a instalarlo.", "Open each folder and check file by file. Data and settings start unticked, in case you install it again.");
+                    note: T.t("Abre cada carpeta y revisa archivo por archivo. Los datos y las piezas de Windows llegan sin marcar. Los archivos van a la papelera; de lo demás se guarda una copia.", "Open each folder and check file by file. Data and Windows items start unticked. Files go to the Recycle Bin; anything else is copied first.");
                 }
                 Scroll {
                     vertical-stretch: 1;
@@ -769,7 +769,7 @@ export component MainWindow inherits Window {
                                 HorizontalLayout {
                                     spacing: 10px;
                                     Button { text: T.t("Conservar todo", "Keep everything"); enabled: !root.removing; clicked => { root.left-close(); } }
-                                    Button { primary: true; text: T.t("Enviar a la papelera", "Move to Recycle Bin"); enabled: root.left-ready && !root.removing; clicked => { root.left-recycle(); } }
+                                    Button { primary: true; text: T.t("Quitar lo marcado", "Remove ticked"); enabled: root.left-ready && !root.removing; clicked => { root.left-recycle(); } }
                                 }
                             }
                         }
@@ -945,7 +945,7 @@ export component MainWindow inherits Window {
                 if root.question.text != "": Text { text: root.question.text; color: Theme.text; wrap: word-wrap; }
                 if root.question-items.length > 0: VerticalLayout {
                     spacing: 5px;
-                    for item in root.question-items: Text { text: "•  " + item; color: Theme.text; overflow: elide; }
+                    for item in root.question-items: Text { text: "•  " + item; color: Theme.text; wrap: word-wrap; }
                 }
                 if root.question.warning != "": Text { text: root.question.warning; color: Theme.warn; wrap: word-wrap; }
                 HorizontalLayout {

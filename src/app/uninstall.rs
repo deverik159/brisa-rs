@@ -3,8 +3,10 @@
 use super::*;
 use crate::{
     Left, Program as Row,
+    holders,
     leftovers::{self, Check, Node, Scanner},
     programs::{self, Program, Source},
+    traces,
 };
 use std::{
     collections::HashMap,
@@ -28,6 +30,8 @@ pub struct Uninstaller {
     turn: u32,
     left: Vec<Node>,
     left_name: String,
+    /// Dónde quedó la copia de lo quitado de Windows, aunque haya hecho falta reintentar.
+    copies: Vec<String>,
 }
 
 impl State {
@@ -84,8 +88,10 @@ impl State {
         let sum = |n: &mut dyn Iterator<Item = u64>| l.size(n.sum());
         ui.set_left_ready(!chosen.is_empty());
         if !ui.get_removing() {
+            let pieces = chosen.iter().filter(|n| n.trace.is_some()).count() as u64;
+            let pieces = if pieces > 0 { format!(" + {}", l.count(pieces, ("pieza de Windows", "Windows item"), ("piezas de Windows", "Windows items"))) } else { String::new() };
             ui.set_left_note(format!(
-                "{} {}, {} {}", sum(&mut u.left.iter().map(|n| n.size)), l.pick("encontrados", "found"), sum(&mut chosen.iter().map(|n| n.size)), l.pick("marcados", "ticked"),
+                "{} {}, {} {}{pieces}", sum(&mut u.left.iter().map(|n| n.size)), l.pick("encontrados", "found"), sum(&mut chosen.iter().map(|n| n.size)), l.pick("marcados", "ticked"),
             ).into());
         }
     }
@@ -109,10 +115,10 @@ fn flatten(nodes: &[Node], depth: i32, l: Lang, out: &mut Vec<Left>) {
         out.push(Left {
             path: n.path.as_str().into(),
             name: n.name().into(),
-            reason: if n.in_use { format!("{reason}, {}", l.pick("en uso ahora", "in use now")).into() } else { reason.into() },
-            size: l.size(n.size).into(),
+            reason: if let Some(t) = &n.trace { format!("{reason}: {}", t.target).into() } else if !n.users.is_empty() { format!("{reason}, {} {}", l.pick("en uso por", "in use by"), n.users.join(", ")).into() } else if n.in_use { format!("{reason}, {}", l.pick("en uso ahora", "in use now")).into() } else { reason.into() },
+            size: if n.trace.is_some() { SharedString::new() } else { l.size(n.size).into() },
             depth,
-            kind: i32::from(n.folder),
+            kind: if n.trace.is_some() { 3 } else { i32::from(n.folder) },
             check: match n.check() { Check::Off => 0, Check::On => 1, Check::Part => 2 },
             can_open: n.can_open,
             open: n.open,
@@ -328,6 +334,7 @@ fn finished(state: &Shared, p: Program, end: End) {
                 }
                 if !clean {
                     s.uninstaller.left = nodes;
+                    s.uninstaller.copies.clear();
                     s.uninstaller.left_name = p.name;
                     ui.set_page(3);
                 }
@@ -385,31 +392,68 @@ pub fn recycle(state: &Shared) {
         return;
     }
     ui.set_removing(true);
-    s.busy_with(l.pick("Enviando a la papelera…", "Moving to the Recycle Bin…").into());
+    s.busy_with(l.pick("Quitando lo marcado…", "Removing what you ticked…").into());
+    let copies = s.home.join("copias");
+    let label: String = s.uninstaller.left_name.chars().map(|c| if c.is_alphanumeric() || " .-_".contains(c) { c } else { '_' }).take(60).collect();
     let weak = s.ui.clone();
     thread::spawn(move || {
+        // Una pieza de Windows solo se quita si antes quedó guardada.
+        let (pieces, files): (Vec<String>, Vec<String>) = paths.into_iter().partition(|p| traces::is_trace(p));
+        let copy = (1..).map(|i| copies.join(if i == 1 { label.trim().to_string() } else { format!("{} {i}", label.trim()) })).find(|d| !d.exists()).unwrap_or(copies);
+        let saved = traces::back_up(&pieces, &copy);
+        let (some_files, some_pieces) = (!files.is_empty(), !saved.is_empty());
+        let unsaved: Vec<String> = pieces.into_iter().filter(|p| !saved.contains(p)).collect();
+        let paths: Vec<String> = files.into_iter().chain(saved).collect();
         let (mut admin, own): (Vec<String>, Vec<String>) = paths.iter().cloned().partition(|p| leftovers::needs_admin(p));
         admin.extend(leftovers::recycle(&own));
         let error = if admin.is_empty() || sys::is_admin() { None } else { leftovers::recycle_elevated(&admin).err() };
-        let left: Vec<String> = paths.into_iter().filter(|p| leftovers::exists(p)).collect();
+        let left: Vec<String> = paths.into_iter().filter(|p| leftovers::exists(p)).chain(unsaved).collect();
+        // Quién no deja quitarlo, para poder decirlo por su nombre.
+        let users = holders::of(&left.iter().filter(|p| !traces::is_trace(p)).cloned().collect::<Vec<_>>());
         let _ = weak.upgrade_in_event_loop(move |ui| with_state(|state| {
             let mut s = state.borrow_mut();
             let l = s.lang;
             ui.set_removing(false);
+            if some_pieces {
+                s.uninstaller.copies.push(copy.to_string_lossy().into_owned());
+            }
             if left.is_empty() {
                 s.uninstaller.left.clear();
-                s.tell(l.pick("Restos eliminados", "Leftovers removed").into(), l.pick("Están en la papelera de reciclaje. El espacio se libera al vaciarla.", "They are in the Recycle Bin. Empty it to free up the space.").into(), vec![]);
+                let mut text = Vec::new();
+                if some_files {
+                    text.push(l.pick("Los archivos están en la papelera de reciclaje. El espacio se libera al vaciarla.", "The files are in the Recycle Bin. Empty it to free up the space."));
+                }
+                let items: Vec<SharedString> = std::mem::take(&mut s.uninstaller.copies).into_iter().map(Into::into).collect();
+                if !items.is_empty() {
+                    text.push(l.pick("Lo que quité de Windows tiene una copia en esta carpeta:", "What I removed from Windows has a copy in this folder:"));
+                }
+                s.tell(l.pick("Restos eliminados", "Leftovers removed").into(), text.join(" "), items);
             } else {
                 let why = match error {
                     Some(e) if e.code() == CANCELLED => l.pick("No diste permiso de administrador.", "Administrator permission wasn't given.").to_string(),
                     Some(e) => e.message(),
-                    None => l.pick("Puede que otro programa los esté usando. Ciérralo o reinicia el equipo e inténtalo de nuevo.", "Another app may be using them. Close it or restart your PC and try again.").into(),
+                    None => l.pick("Windows no dice qué programa los usa. Cierra las carpetas y terminales que los tengan abiertos, o reinicia el equipo, e inténtalo de nuevo.", "Windows doesn't say which app is using them. Close any folders or terminals that have them open, or restart your PC, and try again.").into(),
                 };
-                let mut items: Vec<SharedString> = left.iter().take(6).map(|p| p.as_str().into()).collect();
+                let mut items: Vec<SharedString> = left.iter().take(6).map(|p| Node::at(&mut s.uninstaller.left, p).map_or(p.clone(), |n| if n.trace.is_some() { n.name().to_string() } else { p.clone() }).into()).collect();
                 if left.len() > 6 {
                     items.push("…".into());
                 }
                 s.uninstaller.left.retain(|n| leftovers::exists(&n.path));
+                if !users.is_empty() {
+                    let q = Question {
+                        title: if let [one] = users.as_slice() { format!("{one} {}", l.pick("está usando estos archivos", "is using these files")) } else { l.pick("Hay programas usando estos archivos", "Some apps are using these files").into() }.into(),
+                        text: l.pick("Ciérralo y pulsa «Reintentar». Si no ves su ventana, búscalo junto al reloj o en el Administrador de tareas. Si es un servicio, reinicia el equipo.", "Close it and press “Try again”. If you can't see its window, look next to the clock or in Task Manager. If it is a service, restart your PC.").into(),
+                        ok: l.pick("Reintentar", "Try again").into(),
+                        cancel: l.pick("Ahora no", "Not now").into(),
+                        ..Default::default()
+                    };
+                    let who = if users.len() > 1 { users } else { vec![] };
+                    let items = who.into_iter().map(SharedString::from).chain(items).collect();
+                    s.ask(q, items, Ask::Recycle);
+                    s.show_left();
+                    s.show_programs();
+                    return;
+                }
                 s.tell(format!("{} {} {}", l.pick("Quedaron", "Couldn't remove"), l.count(left.len() as u64, ITEMS.0, ITEMS.1), l.pick("sin quitar", "")).trim_end().into(), why, items);
             }
             s.show_left();

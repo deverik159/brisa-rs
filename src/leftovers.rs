@@ -1,10 +1,11 @@
 //! Lo que un programa deja al desinstalarse: buscarlo, revisarlo archivo por archivo y mandarlo a la papelera.
 
 use crate::{
-    clean,
+    clean, holders,
     programs::{self, Program, Source},
     sys,
     text::fold,
+    traces::{self, Trace},
 };
 use regex_lite::Regex;
 use std::{
@@ -44,6 +45,9 @@ pub enum Reason {
     Program,
     Data,
     Shortcut,
+    Task,
+    Service,
+    Entry,
 }
 
 impl Reason {
@@ -52,6 +56,9 @@ impl Reason {
             Reason::Program => ("Carpeta del programa", "Program folder"),
             Reason::Data => ("Datos y configuración", "Data and settings"),
             Reason::Shortcut => ("Acceso directo roto", "Broken shortcut"),
+            Reason::Task => ("Tarea programada que abre algo que ya no existe", "Scheduled task that opens something that is gone"),
+            Reason::Service => ("Servicio de Windows cuyo programa ya no existe", "Windows service whose program is gone"),
+            Reason::Entry => ("Registro de un programa que ya no está", "Registry entry of a program that is gone"),
         }
     }
 }
@@ -68,6 +75,10 @@ pub struct Node {
     /// Solo en los elementos de primer nivel.
     pub reason: Option<Reason>,
     pub in_use: bool,
+    /// Los programas que lo tienen abierto.
+    pub users: Vec<String>,
+    /// Una tarea, un servicio o un registro: `path` es su identificador.
+    pub trace: Option<Trace>,
     on: bool,
 }
 
@@ -85,12 +96,19 @@ impl Node {
             children: None,
             reason: None,
             in_use: false,
+            users: vec![],
+            trace: None,
             on,
         })
     }
 
+    /// Siempre llega sin marcar.
+    fn of(t: &Trace) -> Node {
+        Node { path: t.id.clone(), size: 0, folder: false, can_open: false, open: false, children: None, reason: Some(t.reason), in_use: false, users: vec![], trace: Some(t.clone()), on: false }
+    }
+
     pub fn name(&self) -> &str {
-        if self.reason.is_some() { &self.path } else { leaf(&self.path) }
+        if let Some(t) = &self.trace { &t.name } else if self.reason.is_some() { &self.path } else { leaf(&self.path) }
     }
 
     /// Lo que hay dentro de una carpeta: primero las carpetas, por orden alfabético.
@@ -185,6 +203,12 @@ fn company(s: &str) -> String {
     norm(&re!(r"(?i)\b(inc|llc|ltd|limited|corp|corporation|company|co|gmbh|s\.?a|s\.?l|b\.?v|pbc|technologies|software|foundation|team|staff|the)\b\.?").replace_all(s, " "))
 }
 
+/// La carpeta de un fabricante suele llevar solo su marca: «ASUS» es de «ASUSTeK Computer Inc.».
+fn is_maker(folder: &str, maker: &str) -> bool {
+    let n = folder.chars().count();
+    n >= 3 && folder == maker || n >= 4 && maker.starts_with(folder) && !GENERIC.contains(&folder)
+}
+
 fn names(p: &Program) -> HashSet<String> {
     let (name, maker) = (norm(&p.name), company(&p.publisher));
     let mut set = HashSet::new();
@@ -209,7 +233,7 @@ fn leaf(path: &str) -> &str {
 }
 
 /// Ruta completa y sin nombres cortos (`PROGRA~1`), o vacía si no lo es.
-fn full(p: &str) -> String {
+pub fn full(p: &str) -> String {
     let p = sys::expand(p);
     let p = p.trim_matches(['"', ' ']);
     if !Path::new(p).is_absolute() {
@@ -219,7 +243,7 @@ fn full(p: &str) -> String {
     sys::long_path(&p.to_string_lossy()).trim_end_matches('\\').to_string()
 }
 
-fn inside(path: &str, folder: &str) -> bool {
+pub fn inside(path: &str, folder: &str) -> bool {
     !folder.is_empty() && format!("{path}\\").to_lowercase().starts_with(&format!("{folder}\\").to_lowercase())
 }
 
@@ -282,6 +306,7 @@ pub struct Scanner {
     pub shortcut_bases: Vec<String>,
     pub others: Vec<Program>,
     pub running: Vec<String>,
+    pub traces: Vec<Trace>,
 }
 
 struct Hit {
@@ -300,6 +325,7 @@ impl Scanner {
             shortcut_bases: f.shortcuts.iter().map(|p| text(p)).chain([text(&f.roaming.join(r"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar"))]).collect(),
             others: programs::read_all(true).into_iter().filter(|o| o.id != removed.id).collect(),
             running: sys::running_files(),
+            traces: { let _com = sys::Com::new(); traces::read() },
         }
     }
 
@@ -329,9 +355,11 @@ impl Scanner {
             mine.retain(|n| !taken.contains(n) && (*n != maker || only_one));
             for b in &self.program_bases {
                 self.matching(&mut hits, b, &mine, &maker, Reason::Program, true);
+                self.relatives(&mut hits, b, &name, &maker, &taken, Reason::Program);
             }
             for b in &self.data_bases {
                 self.matching(&mut hits, b, &mine, &maker, Reason::Data, false);
+                self.relatives(&mut hits, b, &name, &maker, &taken, Reason::Data);
             }
             self.shortcuts(&mut hits, &folders.into_iter().filter(|f| is_safe(f)).collect::<Vec<_>>());
         }
@@ -344,13 +372,40 @@ impl Scanner {
             if inner || nodes.iter().any(|n| n.path.eq_ignore_ascii_case(&h.path)) {
                 continue;
             }
-            let in_use = self.running.iter().any(|r| inside(r, &h.path));
+            let users = holders::of(std::slice::from_ref(&h.path));
+            let in_use = !users.is_empty() || self.running.iter().any(|r| inside(r, &h.path));
             if let Some(n) = Node::new(Path::new(&h.path), h.sure && !in_use) {
-                nodes.push(Node { reason: Some(h.reason), in_use, ..n });
+                nodes.push(Node { reason: Some(h.reason), in_use, users, ..n });
             }
         }
-        nodes.sort_by_key(|n| (!n.on, std::cmp::Reverse(n.size)));
+        nodes.extend(self.broken(p).into_iter().map(Node::of));
+        nodes.sort_by_key(|n| (!n.on, n.trace.is_some(), std::cmp::Reverse(n.size)));
         nodes
+    }
+
+    /// Lo que quedó roto en Windows y vivía en la carpeta del programa, o en la de su fabricante.
+    fn broken(&self, p: &Program) -> Vec<&Trace> {
+        let maker = company(&p.publisher);
+        let folders: Vec<String> = install_folders(p).into_iter().filter(|f| is_safe(f)).collect();
+        let taken: HashSet<String> = self.others.iter().flat_map(names).collect();
+        let mine: HashSet<String> = names(p).into_iter().filter(|n| !taken.contains(n)).collect();
+        let others: Vec<String> = self.others.iter().map(|o| full(&o.dir)).filter(|d| !d.is_empty() && exists(d)).collect();
+        let is_mine = |t: &Trace| {
+            if t.reason == Reason::Entry && t.id == format!("entry|{}", p.id) {
+                return true;
+            }
+            // Los que Windows enseña ya salen en la lista de programas.
+            if !t.hidden || others.iter().any(|d| inside(&t.target, d)) {
+                return false;
+            }
+            if folders.iter().any(|f| inside(&t.target, f)) {
+                return true;
+            }
+            let Some(base) = self.program_bases.iter().chain(&self.data_bases).filter(|b| inside(&t.target, b)).max_by_key(|b| b.len()) else { return false };
+            let parts: Vec<String> = t.target[base.len()..].split('\\').filter(|s| !s.is_empty()).map(norm).collect();
+            parts.first().is_some_and(|f| is_maker(f, &maker)) || parts.iter().any(|n| mine.contains(n))
+        };
+        self.traces.iter().filter(|t| is_mine(t)).collect()
     }
 
     fn add(&self, hits: &mut Vec<Hit>, path: &str, reason: Reason, sure: bool) {
@@ -375,8 +430,24 @@ impl Scanner {
             let n = norm(leaf(&d));
             if names.contains(&n) {
                 self.add(hits, &d, reason, sure);
-            } else if maker.chars().count() >= 3 && n == maker {
+            } else if is_maker(&n, maker) {
                 subfolders(&d).iter().filter(|s| names.contains(&norm(leaf(s)))).for_each(|s| self.add(hits, s, reason, sure));
+            }
+        }
+    }
+
+    /// En la carpeta del fabricante, lo que empieza por el nombre del programa, como «Armoury Crate Rollback».
+    /// Puede ser de otra cosa, así que nunca llega marcado.
+    fn relatives(&self, hits: &mut Vec<Hit>, root: &str, name: &str, maker: &str, taken: &HashSet<String>, reason: Reason) {
+        if name.chars().count() < 6 || GENERIC.contains(&name) || name == maker {
+            return;
+        }
+        for d in subfolders(root).iter().filter(|d| is_maker(&norm(leaf(d)), maker)) {
+            for s in subfolders(d) {
+                let n = norm(leaf(&s));
+                if n != name && n.starts_with(name) && !taken.iter().any(|t| t != name && n.starts_with(t.as_str()) && t.starts_with(name)) {
+                    self.add(hits, &s, reason, false);
+                }
             }
         }
     }
@@ -413,6 +484,9 @@ fn find_links(dir: &str, out: &mut Vec<String>) {
 // ---------- Papelera ----------
 
 pub fn exists(path: &str) -> bool {
+    if traces::is_trace(path) {
+        return traces::exists(path);
+    }
     fs::symlink_metadata(path).is_ok()
 }
 
@@ -428,7 +502,8 @@ fn send(paths: &[&String]) {
 /// Manda a la papelera lo que está permitido y devuelve lo que no se pudo quitar.
 pub fn recycle(paths: &[String]) -> Vec<String> {
     let _com = sys::Com::new();
-    let todo: Vec<&String> = paths.iter().filter(|p| exists(p) && allowed(p)).collect();
+    paths.iter().filter(|p| traces::is_trace(p)).for_each(|p| { let _ = traces::remove(p); });
+    let todo: Vec<&String> = paths.iter().filter(|p| !traces::is_trace(p) && exists(p) && allowed(p)).collect();
     todo.chunks(100).for_each(send);
     // Un archivo bloqueado puede detener el lote: el resto se intenta de uno en uno.
     todo.into_iter().filter(|p| exists(p)).for_each(|p| send(&[p]));
@@ -436,6 +511,9 @@ pub fn recycle(paths: &[String]) -> Vec<String> {
 }
 
 pub fn needs_admin(path: &str) -> bool {
+    if traces::is_trace(path) {
+        return traces::needs_admin(path);
+    }
     let f = sys::folders();
     !sys::is_admin() && f.programs.iter().chain([&f.program_data]).chain(&f.shared_shortcuts).any(|d| inside(path, &d.to_string_lossy()))
 }
@@ -592,6 +670,7 @@ mod tests {
             shortcut_bases: vec![b.at("menu")],
             others: vec![program("Otro Acme", "Acme Inc.", &b.at(r"pf\Acme\Otro Acme"))],
             running: vec![],
+            traces: vec![],
         };
         let p = program("Acme Foto Lab 3.2 (x64)", "Acme Inc.", &b.at(r"pf\Acme\Foto Lab"));
         let mut got = s.scan(&p);
@@ -631,6 +710,39 @@ mod tests {
     }
 
     #[test]
+    fn finds_what_stays_broken_in_windows() {
+        let b = Sandbox::new("rastros");
+        b.make(r"pf\ASUS\Otra Cosa\o.exe", 5);
+        b.make(r"data\ASUS\ARMOURY CRATE One Package\a.zip", 5);
+        b.make(r"data\ASUS\Armoury Crate Service\a.log", 5);
+        b.make(r"data\ASUS\Dip\a.xml", 5);
+        b.make(r"data\Otra\Armoury Crate Rollback\a", 5);
+        let t = |id: &str, reason, target: &str, hidden| Trace { id: id.into(), reason, name: id.into(), target: b.at(target), hidden };
+        let s = Scanner {
+            program_bases: vec![b.at("pf")],
+            data_bases: vec![b.at("data")],
+            others: vec![program("Otra Cosa", "ASUSTeK Computer Inc.", &b.at(r"pf\ASUS\Otra Cosa")), program("Armoury Crate Service", "ASUSTeK Computer Inc.", "")],
+            traces: vec![
+                t("task|a", Reason::Task, r"pf\ASUS\ArmouryDevice\dll\a.exe", true),
+                t("service|b", Reason::Service, r"pf\Armoury Crate\s.exe", true),
+                t("entry|lm32|c", Reason::Entry, r"pf\ASUS\ArmouryDevice", true),
+                t("entry|lm32|visible", Reason::Entry, r"pf\ASUS\Visible", false),
+                t("task|de otro programa", Reason::Task, r"pf\ASUS\Otra Cosa\x.exe", true),
+                t("task|de otra marca", Reason::Task, r"pf\Acme\x.exe", true),
+                t("task|de fuera", Reason::Task, r"ASUS\x.exe", true),
+            ],
+            ..Default::default()
+        };
+        let got = s.scan(&program("ARMOURY CRATE", "ASUSTeK COMPUTER INC.", ""));
+        assert!(got.iter().all(|n| n.check() == Check::Off), "nada de esto llega marcado");
+        let mut found: Vec<&str> = got.iter().map(|n| n.path.strip_prefix(&b.0).unwrap_or(&n.path)).collect();
+        found.sort();
+        assert_eq!(found, [r"\data\ASUS\ARMOURY CRATE One Package", "entry|lm32|c", "service|b", "task|a"]);
+        assert!(!is_maker("micro", "microsoft") || GENERIC.contains(&"microsoft"));
+        assert!(is_maker("asus", "asustekcomputer") && !is_maker("asu", "asustekcomputer") && !is_maker("windows", "windowsx"));
+    }
+
+    #[test]
     fn the_list_for_the_administrator_cannot_be_changed() {
         let b = Sandbox::new("lista");
         let path = b.at("lista.txt");
@@ -660,6 +772,8 @@ mod tests {
     #[test]
     #[ignore]
     fn audit() {
+        let _com = sys::Com::new();
+        traces::read().iter().for_each(|t| println!("ROTO {} -> {}", t.id, t.target));
         for p in programs::read_all(false) {
             println!("# {} | {}", p.name, p.publisher);
             for n in Scanner::for_this_pc(&p).scan(&p) {

@@ -4,6 +4,7 @@ mod app;
 mod art;
 mod clean;
 mod desktop;
+mod holders;
 mod keyboard;
 mod launch;
 mod leftovers;
@@ -17,6 +18,7 @@ mod startup;
 mod store;
 mod sys;
 mod text;
+mod traces;
 mod updates;
 
 slint::include_modules!();

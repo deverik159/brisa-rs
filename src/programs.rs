@@ -10,7 +10,7 @@ use windows::{
 };
 use windows_registry::{CURRENT_USER, Key, LOCAL_MACHINE};
 
-const UNINSTALL: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall";
+pub const UNINSTALL: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall";
 const VIEW_64: u32 = 0x100;
 const VIEW_32: u32 = 0x200;
 const NOT_FOUND: i32 = 0x8007_0002_u32 as i32;
@@ -40,7 +40,7 @@ pub struct Program {
     pub orphan: bool,
 }
 
-fn hives() -> [(&'static str, &'static Key, u32); 3] {
+pub fn hives() -> [(&'static str, &'static Key, u32); 3] {
     [("lm64", LOCAL_MACHINE, VIEW_64), ("lm32", LOCAL_MACHINE, VIEW_32), ("cu", CURRENT_USER, 0)]
 }
 

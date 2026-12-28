@@ -31,13 +31,16 @@ The rules are all in [`src/clean.rs`](src/clean.rs), with their tests.
 
 ## What the leftover search does and does not do
 
-- Leftovers go to the **Recycle Bin**, so you can get them back.
+- Files and folders go to the **Recycle Bin**, so you can get them back.
 - A folder is only suggested when its name matches the app exactly, or when the app told Windows it was installed there. Brisa never suggests a folder that another installed app uses, or one that many apps share.
 - Only the app's own folder and its broken shortcuts start ticked. Data and settings start unticked, and so does anything in use.
-- It does not search the registry.
+- It also shows what stays broken in Windows: scheduled tasks, services and uninstall entries that lived in the app's folder, or in its maker's folder, and whose file is gone. These always start unticked.
+- It never shows drivers, Windows' own tasks and services, anything whose file still exists, or anything on a disconnected drive. It does not search the rest of the registry.
+- Before removing one of those, Brisa saves a copy in `%LOCALAPPDATA%\Brisa-rs\copias`. To bring back a registry entry or a service, open its `.reg` file (a service also needs a restart). To bring back a task, import its `.xml` file in Task Scheduler. If the copy can't be saved, nothing is removed.
+- If another app is using a file, Brisa tells you which one and lets you try again after you close it. It never closes anything by itself.
 - If something needs administrator rights, Windows asks once, and only for that step.
 
-These rules are in [`src/leftovers.rs`](src/leftovers.rs), with their tests.
+These rules are in [`src/leftovers.rs`](src/leftovers.rs) and [`src/traces.rs`](src/traces.rs), with their tests.
 
 ## When Brisa uses the internet
 

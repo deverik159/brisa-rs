@@ -29,6 +29,8 @@ enum Ask {
     Uninstall(Box<crate::programs::Program>),
     /// Mientras se espera a un desinstalador; decir que no deja de esperar.
     Waiting(Arc<AtomicBool>),
+    /// Volver a quitar los restos marcados.
+    Recycle,
     Nothing,
 }
 
@@ -627,6 +629,7 @@ pub fn build(home: PathBuf) -> Result<MainWindow, slint::PlatformError> {
             Some(Ask::Release) if yes => { let _ = sys::shell_open(crate::updates::PAGE, None, windows::core::PCWSTR::null()); }
             Some(Ask::Reopen) if yes => reopen(&s),
             Some(Ask::Uninstall(p)) if yes => uninstall::uninstall(&s, *p),
+            Some(Ask::Recycle) if yes => uninstall::recycle(&s),
             Some(Ask::Waiting(stop)) => stop.store(true, Ordering::Relaxed),
             _ => {}
         }

@@ -220,7 +220,7 @@ pub fn read() -> Vec<Item> {
     list
 }
 
-fn scheduler() -> Result<ITaskService> {
+pub fn scheduler() -> Result<ITaskService> {
     unsafe {
         let s: ITaskService = CoCreateInstance(&TaskScheduler, None, CLSCTX_INPROC_SERVER)?;
         let none = VARIANT::default();

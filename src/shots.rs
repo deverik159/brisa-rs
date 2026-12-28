@@ -82,7 +82,8 @@ fn tour_steps(dir: &Path, h: PathBuf) -> VecDeque<Step> {
         ui.invoke_move(ids[1].clone(), -1);
         check(ui.get_counts().row_data(0).unwrap() == before && fs::read_to_string(h.join("categories.txt")).unwrap().is_empty(), "vuelve a la automática");
     }));
-    add("", 6000, Box::new(|ui| ui.invoke_go(2)));
+    steps.push_back(("", 30000, Box::new(|ui: &MainWindow| ui.invoke_go(2)), Some(Box::new(|ui: &MainWindow| !ui.get_busy() && ui.get_found() != ""))));
+    let mut add = |name, wait, act: Act| steps.push_back((name, wait, act, None));
     add("limpieza", 900, Box::new(|ui| check(!ui.get_busy() && ui.get_found() != "" && ui.get_can_clean(), "analiza sin borrar")));
     add("confirmar", 400, Box::new(|ui| { ui.invoke_ask_clean(); check(ui.get_asking(), "pide confirmación") }));
     add("claro-limpieza", 500, Box::new(|ui| {
@@ -142,6 +143,8 @@ struct Fake {
     root: PathBuf,
     dir: PathBuf,
     data: PathBuf,
+    /// Otro programa que tiene abierto uno de sus archivos.
+    busy: RefCell<Option<std::process::Child>>,
 }
 
 const KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall";
@@ -151,7 +154,7 @@ impl Fake {
         let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
         let name = format!("BrisaPrueba{stamp}");
         let root = std::env::temp_dir().join(format!("caja-{name}"));
-        let me = Self { dir: root.join(&name), data: crate::sys::folders().local.join(&name), root, name };
+        let me = Self { dir: root.join(&name), data: crate::sys::folders().local.join(&name), root, name, busy: Default::default() };
         fs::create_dir_all(me.dir.join("resto")).unwrap();
         fs::write(me.dir.join("resto").join("log.txt"), vec![1; 700 << 10]).unwrap();
         fs::write(me.dir.join("config.ini"), vec![1; 300]).unwrap();
@@ -165,7 +168,28 @@ impl Fake {
         k.set_string("DisplayName", &me.name).unwrap();
         k.set_string("InstallLocation", me.dir.to_string_lossy()).unwrap();
         me.uninstaller("nada.cmd");
+        // Lo que deja roto en Windows: un registro sin nombre y una tarea que no abre nada.
+        let gone = me.dir.join("borrado");
+        windows_registry::CURRENT_USER.create(format!("{KEY}\\{}-suelto", me.name)).unwrap().set_string("InstallLocation", gone.to_string_lossy()).unwrap();
+        me.schtasks(&["/create", "/tn", &me.name, "/tr", &format!("'{}' /x", gone.join("a.exe").display()), "/sc", "daily", "/st", "03:00", "/f"]);
         me
+    }
+    fn schtasks(&self, args: &[&str]) -> bool {
+        std::process::Command::new("schtasks").args(args).output().unwrap().status.success()
+    }
+    fn pieces(&self) -> [String; 2] {
+        [format!("entry|cu|{}-suelto", self.name), format!(r"task|\{}", self.name)]
+    }
+    fn hold(&self) {
+        use std::{os::windows::fs::OpenOptionsExt, process::Stdio};
+        let file = fs::OpenOptions::new().append(true).share_mode(3).open(self.dir.join("resto").join("log.txt")).unwrap();
+        *self.busy.borrow_mut() = Some(std::process::Command::new("sort").stdin(Stdio::piped()).stdout(file).spawn().unwrap());
+    }
+    fn release(&self) {
+        if let Some(mut p) = self.busy.borrow_mut().take() {
+            drop(p.stdin.take());
+            let _ = p.wait();
+        }
     }
     fn uninstaller(&self, file: &str) {
         let k = windows_registry::CURRENT_USER.create(format!("{KEY}\\{}", self.name)).unwrap();
@@ -178,7 +202,10 @@ impl Fake {
 
 impl Drop for Fake {
     fn drop(&mut self) {
+        self.release();
         let _ = windows_registry::CURRENT_USER.remove_tree(format!("{KEY}\\{}", self.name));
+        let _ = windows_registry::CURRENT_USER.remove_tree(format!("{KEY}\\{}-suelto", self.name));
+        self.schtasks(&["/delete", "/tn", &self.name, "/f"]);
         let _ = fs::remove_dir_all(&self.data);
         let _ = fs::remove_dir_all(&self.root);
         leftovers::purge_test_items(&self.name);
@@ -239,7 +266,8 @@ fn uninstall_steps(fake: &Rc<Fake>) -> VecDeque<Step> {
     step("", 5000, |ui, f| {
         check(f.root.join("acabado.txt").exists() && ui.get_left_title() == format!("Restos de {}", f.name), "detecta el final real y enseña los restos");
         let items: Vec<_> = ui.get_left_items().iter().collect();
-        check(items.len() == 2 && items[0].check == 1 && items[1].check == 0, "marca el programa y deja sin marcar los datos");
+        check(items.len() == 4 && items[0].check == 1 && items[1..].iter().all(|i| i.check == 0), "marca el programa y deja sin marcar los datos");
+        check(items.iter().filter(|i| i.kind == 3).count() == 2, "enseña el registro y la tarea que quedaron rotos");
         ui.invoke_left_unfold(f.dir.to_string_lossy().as_ref().into());
     }, |ui, _f| children(ui) == 2);
     step("restos", 5000, |ui, f| {
@@ -248,15 +276,28 @@ fn uninstall_steps(fake: &Rc<Fake>) -> VecDeque<Step> {
         ui.invoke_left_toggle(f.dir.join("config.ini").to_string_lossy().as_ref().into());
         check(ui.get_left_items().iter().any(|i| i.name == "config.ini" && i.check == 0) && ui.get_left_items().row_data(0).unwrap().check == 2, "quitar un archivo deja la carpeta a medias");
     }, |ui, _f| children(ui) == 3);
+    step("restos-piezas", 500, |ui, f| {
+        f.pieces().iter().for_each(|p| ui.invoke_left_toggle(p.into()));
+        check(ui.get_left_note().contains("2 piezas de Windows"), "cuenta las piezas marcadas");
+    }, |_ui, _f| false);
     step("restos-claro", 500, |ui, _f| {
         ui.invoke_switch_theme();
         ui.invoke_switch_language();
         ui.window().set_size(LogicalSize::new(860.0, 580.0));
     }, |_ui, _f| false);
-    step("restos-fin", 15000, |ui, _f| ui.invoke_left_recycle(), |ui, _f| !ui.get_removing() && ui.get_asking());
+    step("restos-ocupado", 15000, |ui, f| { f.hold(); ui.invoke_left_recycle() }, |ui, _f| !ui.get_removing() && ui.get_asking());
+    step("restos-fin", 15000, |ui, f| {
+        let q = ui.get_question();
+        check(q.title.contains("sort.exe") && q.ok == "Try again" && f.dir.join("resto").join("log.txt").exists(), "dice qué programa impide borrar");
+        f.release();
+        ui.invoke_answer(true);
+    }, |ui, _f| !ui.get_removing() && ui.get_asking());
     step("desinstalar-claro", 1500, |ui, f| {
         check(!f.dir.join("resto").exists() && f.dir.join("config.ini").exists() && f.data.join("partida.sav").exists(), "quita lo marcado y respeta lo demás");
         check(leftovers::purge_test_items(&f.name) == 1, "lo quitado estaba en la papelera");
+        check(!f.pieces().iter().any(|p| leftovers::exists(p)), "quita el registro y la tarea");
+        let copy = PathBuf::from(ui.get_question_items().row_data(0).unwrap_or_default().as_str());
+        check(fs::read_dir(&copy).is_ok_and(|d| d.count() == 2), "guarda una copia de los dos y dice dónde");
         ui.invoke_answer(true);
         ui.set_programs_query("".into());
         ui.invoke_switch_order();

@@ -176,7 +176,7 @@ pub fn running_files() -> Vec<String> {
     processes().into_iter().filter_map(|p| process_file(p.0)).collect()
 }
 
-fn process_file(id: u32) -> Option<String> {
+pub fn process_file(id: u32) -> Option<String> {
     unsafe {
         let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, id).ok()?;
         let (mut buffer, mut n) = (vec![0u16; 32768], 32768);
