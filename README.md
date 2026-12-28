@@ -68,15 +68,13 @@ These rules are in [`src/look.rs`](src/look.rs) and [`src/originals.rs`](src/ori
 
 ## Install
 
-**There is no download yet.** Until the first release, [build it yourself](#build).
-
-Once there is one, download `brisa.exe` from the latest release and open it. Brisa is not signed, so Windows may show "Windows protected your PC". Check the file first:
+Download `brisa.exe` from the [latest release](https://github.com/deverik159/brisa-rs/releases/latest) and open it. Brisa is not signed, so Windows may show "Windows protected your PC". Check the file first:
 
 ```powershell
 Get-FileHash .\brisa.exe -Algorithm SHA256
 ```
 
-The result must match `brisa.exe.sha256`.
+The result must match `brisa.exe.sha256`. GitHub builds the file from this code; with the GitHub CLI you can check that too: `gh attestation verify brisa.exe --repo deverik159/brisa-rs`.
 
 Brisa keeps your favourites and settings in `%LOCALAPPDATA%\Brisa-rs`. To remove it, delete that folder and the file.
 
@@ -88,7 +86,7 @@ cargo build --release
 
 Rust 1.95 or later. The Windows SDK is only needed by Rust's MSVC toolchain; the icon and version data are written by `build.rs`.
 
-`cargo run --features shots -- <folder>` opens every screen off-view, checks it and saves a picture of each one. Add `restos`, `arranque`, `privacidad`, `aspecto`, `tienda` or `versiones` after the folder to do the same with the other screens. They work on made-up data and a separate registry key, so your settings stay as they are; `tienda` does use the internet.
+`cargo run --features shots -- <folder>` opens every screen off-view, checks it and saves a picture of each one. Add `restos`, `arranque`, `privacidad`, `aspecto`, `tienda`, `versiones` or `rendimiento` after the folder to do the same with the other screens. They work on made-up data and a separate registry key, so your settings stay as they are; `tienda` does use the internet.
 
 ## License
 
@@ -96,4 +94,4 @@ Rust 1.95 or later. The Windows SDK is only needed by Rust's MSVC toolchain; the
 
 ---
 
-**Español.** Brisa reúne limpieza, desinstalador, lanzador, programas de arranque, privacidad, personalización, tienda de fondos e iconos y actualizaciones para Windows. Es privada, sin anuncios y está hecha en Rust. La interfaz está en español e inglés. Lo que limpia se borra de forma permanente, siempre después de que lo confirmes. Todavía no hay descarga. [La versión original, en C#](https://github.com/deverik159/brisa), ya se puede descargar.
+**Español.** Brisa reúne limpieza, desinstalador, lanzador, programas de arranque, privacidad, rendimiento, personalización, tienda de fondos e iconos y actualizaciones para Windows. Es privada, sin anuncios y está hecha en Rust. La interfaz está en español e inglés. Lo que limpia se borra de forma permanente, siempre después de que lo confirmes. Descarga `brisa.exe` desde la [última versión](https://github.com/deverik159/brisa-rs/releases/latest). También existe [la versión original, en C#](https://github.com/deverik159/brisa).
