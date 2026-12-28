@@ -430,7 +430,7 @@ fn perf_steps() -> VecDeque<Step> {
     let mut step = |name, wait, act: Act, until: fn(&MainWindow) -> bool| steps.push_back((name, wait, act, Some(Box::new(until))));
     let points = |ui: &MainWindow| ui.get_cpu_line().split_whitespace().count() / 2;
     step("", 700, Box::new(move |ui| check(ui.get_gauges().row_count() == 0 && points(ui) == 0, "no lee nada antes de abrir la página")), |_| false);
-    step("rendimiento", 14000, Box::new(|ui| ui.invoke_go(10)), |ui| ui.get_cpu_line().split_whitespace().count() >= 18);
+    step("rendimiento", 14000, Box::new(|ui| ui.invoke_go(9)), |ui| ui.get_cpu_line().split_whitespace().count() >= 18);
     step("rendimiento-claro", 2500, Box::new(|ui| {
         let g: Vec<_> = ui.get_gauges().iter().collect();
         check(g.len() >= 2 && g.iter().all(|g| (0.0..=1.0).contains(&g.level)) && g[1].level > 0.0, "enseña el uso");
@@ -439,13 +439,13 @@ fn perf_steps() -> VecDeque<Step> {
         ui.invoke_switch_language();
         ui.window().set_size(LogicalSize::new(860.0, 580.0));
     }), |_| false);
-    step("", 1500, Box::new(|ui| ui.invoke_go(9)), |_| false);
+    step("", 1500, Box::new(|ui| ui.invoke_go(8)), |_| false);
     let seen = Rc::new(RefCell::new(String::new()));
     let s = seen.clone();
     step("", 2500, Box::new(move |ui| *s.borrow_mut() = ui.get_cpu_line().into()), |_| false);
     step("", 3500, Box::new(move |ui| {
         check(*seen.borrow() == ui.get_cpu_line().as_str(), "deja de leer al salir");
-        ui.invoke_go(10);
+        ui.invoke_go(9);
     }), |ui| (2..12).contains(&ui.get_cpu_line().split_whitespace().count()));
     step("", 100, Box::new(move |ui| check((1..6).contains(&points(ui)), "vuelve a empezar al entrar")), |_| false);
     steps
@@ -462,14 +462,11 @@ fn update_steps() -> VecDeque<Step> {
         check(ui.get_question().title == "2 programas actualizados" && ui.get_question_items().row_count() == 1 && ui.get_updates().row_count() == 1, "cuenta lo que salió bien y lo que no");
         ui.invoke_answer(true);
     }), |_| false);
-    step("teclado", 900, Box::new(|ui| ui.invoke_go(9)), |_| false);
-    step("teclado-claro", 700, Box::new(|ui| {
-        println!("      teclado: {:?}", ui.get_keyboard());
+    step("versiones-claro", 700, Box::new(|ui| {
         ui.invoke_switch_theme();
         ui.invoke_switch_language();
         ui.window().set_size(LogicalSize::new(860.0, 580.0));
     }), |_| false);
-    step("versiones-claro", 700, Box::new(|ui| ui.invoke_go(8)), |_| false);
     steps
 }
 

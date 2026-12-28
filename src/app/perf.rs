@@ -97,7 +97,7 @@ pub fn start(state: &Shared) {
             let sent = weak.upgrade_in_event_loop(move |ui| with_state(|state| {
                 let mut s = state.borrow_mut();
                 // Fuera de la página no se lee nada: Brisa no gasta por mirar cuánto se gasta.
-                if ui.get_page() != 10 {
+                if ui.get_page() != 9 {
                     s.perf.awake = false;
                     on.store(false, Ordering::Relaxed);
                     return;

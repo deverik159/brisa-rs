@@ -1,8 +1,8 @@
-//! Las páginas de actualizaciones y del teclado.
+//! La página de actualizaciones.
 
 use super::*;
 use crate::{
-    Fresh, keyboard,
+    Fresh,
     updates::{self, Trouble, Update},
 };
 
@@ -194,22 +194,4 @@ pub fn brisa(state: &Shared) {
             }
         }));
     });
-}
-
-// ---------- Teclado ----------
-
-pub fn find_keyboard(state: &Shared) {
-    let weak = state.borrow().ui.clone();
-    thread::spawn(move || {
-        let name = keyboard::find();
-        let _ = weak.upgrade_in_event_loop(move |ui| ui.set_keyboard(name.map(|n| if n.to_uppercase().starts_with("AULA") { n } else { format!("AULA {n}") }).unwrap_or_default().into()));
-    });
-}
-pub fn open_hub(state: &Shared) {
-    if let Err(e) = keyboard::open_hub() {
-        let mut s = state.borrow_mut();
-        let l = s.lang;
-        let why = if e.message() == "browser" { l.pick("AULA HUB necesita Microsoft Edge o Google Chrome.", "AULA HUB needs Microsoft Edge or Google Chrome.").into() } else { e.message() };
-        s.tell(l.pick("No se pudo abrir AULA HUB", "Couldn't open AULA HUB").into(), why, vec![]);
-    }
 }

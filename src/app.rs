@@ -606,9 +606,6 @@ pub fn build(home: PathBuf) -> Result<MainWindow, slint::PlatformError> {
             s.borrow().show_updates();
         }
         if page == 9 {
-            updates::find_keyboard(&s);
-        }
-        if page == 10 {
             perf::start(&s);
         }
     });
@@ -695,8 +692,6 @@ pub fn build(home: PathBuf) -> Result<MainWindow, slint::PlatformError> {
     on!(on_stop_updates, |s| updates::stop(&s));
     on!(on_switch_updates_auto, |s| updates::switch_auto(&s));
     on!(on_check_brisa, |s| updates::brisa(&s));
-    on!(on_find_keyboard, |s| updates::find_keyboard(&s));
-    on!(on_open_hub, |s| updates::open_hub(&s));
     on!(on_reload_startup, |s| startup::load(&s));
     on!(on_switch_starter, |s, id| startup::switch(&s, &id));
     on!(on_reveal_starter, |s, id| startup::reveal(&s, &id));

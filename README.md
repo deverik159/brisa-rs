@@ -13,7 +13,6 @@
 - **Store.** Free, openly licensed wallpapers, pointers and icons, each downloaded from its author's page with its author and licence shown.
 - **Updates.** New versions of your apps through winget, the Windows package manager. Update one or all of them.
 - **Performance.** Processor, memory, graphics and disk use, with a one-minute chart, plus disk and NVIDIA graphics temperatures. It only reads: no drivers, no fan control, and it stops when you leave the page.
-- **Keyboard.** Recognises an AULA MINI 60 HE PRO and opens the maker's official configurator. Brisa never sends commands to the keyboard.
 - **Private.** No accounts, no ads, no telemetry. See [when it uses the internet](#when-brisa-uses-the-internet).
 - **One file.** No installer. English and Spanish, light and dark, keyboard and screen reader support. It respects the Windows setting that turns animations off.
 
@@ -58,7 +57,6 @@ Only when you do one of these:
 - Open **Store**: it asks Wikimedia Commons for photos. Downloading a set gets it from GitHub, and Brisa checks its SHA-256 before saving anything.
 - Press **Check** in Updates, or tick the box to check every time Brisa opens (off by default). winget makes that connection.
 - Press the version number: it asks GitHub whether there is a newer Brisa. It never downloads or installs it by itself.
-- Open **AULA HUB**, which is the maker's website, in Edge or Chrome.
 
 ## What personalising does and does not do
 

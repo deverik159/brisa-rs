@@ -5,7 +5,6 @@ mod art;
 mod clean;
 mod desktop;
 mod holders;
-mod keyboard;
 mod launch;
 mod leftovers;
 mod look;
