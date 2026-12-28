@@ -523,8 +523,21 @@ fn reopen(s: &Shared) {
     let explorer = sys::folders().windows.join("explorer.exe");
     if let Ok(me) = std::env::current_exe()
         && sys::shell_open(&explorer.to_string_lossy(), Some(&format!("\"{}\"", me.display())), windows::core::PCWSTR::null()).is_ok() {
-            let _ = s.borrow().ui().hide();
+            leave(&s.borrow().ui());
         }
+}
+
+fn leave(ui: &MainWindow) {
+    surely_end();
+    let _ = ui.hide();
+}
+/// Al irse la ventana, Slint se avisa a sí mismo por otra invisible. Si algo de fuera la cerró antes, el aviso se pierde
+/// y Brisa se quedaría abierta sin ventana: pasado un momento, termina igual.
+fn surely_end() {
+    thread::spawn(|| {
+        thread::sleep(std::time::Duration::from_secs(2));
+        std::process::exit(0);
+    });
 }
 
 pub fn build(home: PathBuf) -> Result<MainWindow, slint::PlatformError> {
@@ -560,6 +573,10 @@ pub fn build(home: PathBuf) -> Result<MainWindow, slint::PlatformError> {
             ui.$event(move |$($a),*| { $body });
         }};
     }
+    ui.window().on_close_requested(|| {
+        surely_end();
+        slint::CloseRequestResponse::HideWindow
+    });
     ui.on_stretch(|line, w, h| perf::stretch(&line, w, h).into());
     on!(on_go, |s, page| {
         let ui = s.borrow().ui();
@@ -690,7 +707,7 @@ pub fn build(home: PathBuf) -> Result<MainWindow, slint::PlatformError> {
         s.show_all();
         s.save_settings()
     });
-    on!(on_elevate, |s| if sys::relaunch_as_admin() { let _ = s.borrow().ui().hide(); });
+    on!(on_elevate, |s| if sys::relaunch_as_admin() { leave(&s.borrow().ui()); });
 
     load_apps(&state);
     updates::start(&state);
