@@ -11,6 +11,8 @@ component Picture inherits Rectangle {
     in property <bool> photo;
     background: photo ? Theme.line : transparent;
     clip: true;
+    // Mientras llega la foto, o si no llega.
+    if root.photo && root.images.length == 0: Glyph { width: 100%; height: 100%; text: "\u{e8b9}"; color: Theme.muted; font-size: 26px; opacity: 0.5; }
     if root.photo && root.images.length > 0: Image { source: root.images[0]; width: 100%; height: 100%; image-fit: cover; }
     if !root.photo: HorizontalLayout {
         alignment: center; spacing: 16px;

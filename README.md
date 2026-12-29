@@ -9,9 +9,11 @@
 - **Uninstall.** Every installed app, desktop or Microsoft Store, with the space it takes. Brisa opens the app's own uninstaller, waits until it and everything it opened have finished, and then shows what it left behind, folder by folder and file by file.
 - **Startup.** Everything that opens with Windows, and one switch to turn each thing off. It uses the same switches as Task Manager, so nothing is deleted.
 - **Privacy.** 16 Windows settings for ads, tracking and suggestions, explained in one line each. Turning one back gives you the exact value you had.
+- **Optimise.** Animations, game recording, things that run in the background and services you may not use, each with what you lose by turning it off. See [what it does and does not do](#what-optimising-does-and-does-not-do).
 - **Personalise.** Wallpapers, pointers, icons and colours. Bring your own sets, and get back what you had with one button.
 - **Store.** Free, openly licensed wallpapers, pointers and icons (complete sets in 11, Mac and minimal styles among them), each downloaded from its author's page with its author and licence shown.
 - **Updates.** New versions of your apps through winget, the Windows package manager. Update one or all of them.
+- **Drivers.** The drivers your PC has, the devices without one, and the newer ones Windows Update offers.
 - **Light.** It draws its own window without using the graphics card.
 - **Performance.** Processor, memory, graphics and disk use, with a one-minute chart, plus disk and NVIDIA graphics temperatures. It only reads: no drivers, no fan control, and it stops when you leave the page.
 - **Private.** No accounts, no ads, no telemetry. See [when it uses the internet](#when-brisa-uses-the-internet).
@@ -51,12 +53,30 @@ These rules are in [`src/leftovers.rs`](src/leftovers.rs) and [`src/traces.rs`](
 
 The code is in [`src/perf.rs`](src/perf.rs).
 
+## What optimising does and does not do
+
+- The button only turns on what hardly anyone will miss. The rest says what stops working, and you choose.
+- Services that are not running use nothing, so turning them off will not make a PC faster; it only stops them from starting.
+- Core isolation protects Windows. Turning it off can give a few more frames in some games, so Brisa warns you, asks first and never includes it in the button.
+- It never touches antivirus, updates, the firewall or the administrator prompt, and there is a test for that.
+
+The list is in [`src/privacy.rs`](src/privacy.rs).
+
+## Where drivers come from
+
+- Only from Windows Update, which checks that each one is for your device. Brisa has no driver server and never downloads them from other sites.
+- Nothing is installed until you confirm, and Windows asks for administrator permission.
+- Graphics drivers usually reach their maker's page first, so Brisa has a button that opens it.
+
+The code is in [`src/drivers.rs`](src/drivers.rs).
+
 ## When Brisa uses the internet
 
 Only when you do one of these:
 
-- Open **Store**: it asks Wikimedia Commons for photos. Downloading a set gets it from GitHub, and Brisa checks its SHA-256 before saving anything.
+- Open **Store**: it gets the photos from Wikimedia Commons. Downloading a set gets it from GitHub, and Brisa checks its SHA-256 before saving anything.
 - Press **Check** in Updates, or tick the box to check every time Brisa opens (off by default). winget makes that connection.
+- Press **Check** in Drivers: Windows Update makes that connection.
 - Press the version number: it asks GitHub whether there is a newer Brisa. It never downloads or installs it by itself.
 
 ## What personalising does and does not do

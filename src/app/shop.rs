@@ -6,7 +6,7 @@ use crate::{
     look::Kind,
     store::{self, Pack, Photo, TOPICS, Trouble},
 };
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::atomic::AtomicU32};
 
 #[derive(Default)]
 pub struct Shop {
@@ -17,8 +17,8 @@ pub struct Shop {
     next: Option<u32>,
     working: HashSet<String>,
     trouble: Option<Trouble>,
-    /// Cambia con cada tema: lo que llegue de uno anterior se descarta.
-    turn: u32,
+    /// Cambia con cada tema: lo que llegue de uno anterior se descarta y lo que falte ya no se pide.
+    turn: Arc<AtomicU32>,
     started: bool,
     /// Lo último que hizo la persona aquí.
     pub note: Option<&'static str>,
@@ -69,6 +69,7 @@ impl State {
         let empty = rows.is_empty();
         put!(ui, get_offers, set_offers, rows);
         ui.set_shop_more(tab == 0 && (shop.next.is_some() || shop.trouble.is_some()) && !ui.get_shop_loading());
+        ui.set_shop_again(shop.trouble.is_some());
         ui.set_shop_changed(self.can_restore(tab as usize));
         ui.set_shop_note(match &shop.trouble {
             _ if let Some(n) = shop.note => n.into(),
@@ -100,16 +101,10 @@ pub fn load(state: &Shared) {
 }
 
 pub fn tab(state: &Shared, tab: i32) {
-    let empty = {
-        let mut s = state.borrow_mut();
-        s.shop.note = None;
-        s.ui().set_shop_tab(tab);
-        s.show_shop();
-        tab == 0 && s.shop.photos.is_empty() && !s.ui().get_shop_loading()
-    };
-    if empty {
-        more(state);
-    }
+    let mut s = state.borrow_mut();
+    s.shop.note = None;
+    s.ui().set_shop_tab(tab);
+    s.show_shop();
 }
 
 pub fn topic(state: &Shared, i: i32) {
@@ -117,12 +112,43 @@ pub fn topic(state: &Shared, i: i32) {
         let mut s = state.borrow_mut();
         s.ui().set_shop_topic(i);
         s.shop.note = None;
-        s.shop.photos.clear();
-        s.shop.next = None;
-        s.shop.turn += 1;
+        s.shop.photos = store::chosen(i.max(0) as usize);
+        s.shop.next = Some(store::AFTER_CHOSEN);
+        s.shop.trouble = None;
+        s.shop.turn.fetch_add(1, Ordering::Relaxed);
         s.ui().set_shop_loading(false);
+        s.show_shop();
     }
-    more(state);
+    thumbs(state);
+}
+
+/// Pide las miniaturas que faltan del tema que se está viendo.
+fn thumbs(state: &Shared) {
+    let s = state.borrow();
+    let list: Vec<Photo> = s.shop.photos.iter().filter(|p| !s.shop.thumbs.contains_key(&p.id)).cloned().collect();
+    let (now, weak) = (s.shop.turn.clone(), s.ui.clone());
+    let turn = now.load(Ordering::Relaxed);
+    thread::spawn(move || {
+        let trouble = store::load_thumbs(&list, || now.load(Ordering::Relaxed) == turn, |p, picture| {
+            let id = p.id.clone();
+            let _ = weak.upgrade_in_event_loop(move |_| with_state(|state| {
+                let mut s = state.borrow_mut();
+                s.shop.thumbs.insert(id, Image::from_rgba8(picture));
+                if s.shop.turn.load(Ordering::Relaxed) == turn {
+                    s.show_shop();
+                }
+            }));
+        });
+        if trouble.is_some() {
+            let _ = weak.upgrade_in_event_loop(move |_| with_state(|state| {
+                let mut s = state.borrow_mut();
+                if s.shop.turn.load(Ordering::Relaxed) == turn {
+                    s.shop.trouble = trouble;
+                    s.show_shop();
+                }
+            }));
+        }
+    });
 }
 
 pub fn more(state: &Shared) {
@@ -131,18 +157,24 @@ pub fn more(state: &Shared) {
     if ui.get_shop_loading() {
         return;
     }
+    // Si lo que falló fueron las miniaturas, se vuelven a pedir esas.
+    if s.shop.trouble.take().is_some() && s.shop.photos.iter().any(|p| !s.shop.thumbs.contains_key(&p.id)) {
+        s.show_shop();
+        drop(s);
+        return thumbs(state);
+    }
     ui.set_shop_loading(true);
-    s.shop.trouble = None;
     s.show_shop();
-    let (turn, from, weak) = (s.shop.turn, s.shop.next.unwrap_or(0), s.ui.clone());
+    let (turn, from, weak) = (s.shop.turn.load(Ordering::Relaxed), s.shop.next.unwrap_or(0), s.ui.clone());
     let words = TOPICS[ui.get_shop_topic().clamp(0, 5) as usize].1;
     thread::spawn(move || {
         let found = store::photos(words, from);
-        let list = found.as_ref().map(|f| f.0.clone()).unwrap_or_default();
-        let ok = move |s: &State| s.shop.turn == turn;
         let _ = weak.upgrade_in_event_loop(move |ui| with_state(|state| {
-            let mut s = state.borrow_mut();
-            if ok(&s) {
+            {
+                let mut s = state.borrow_mut();
+                if s.shop.turn.load(Ordering::Relaxed) != turn {
+                    return;
+                }
                 ui.set_shop_loading(false);
                 match found {
                     Ok((new, next)) => {
@@ -154,17 +186,8 @@ pub fn more(state: &Shared) {
                 }
                 s.show_shop();
             }
+            thumbs(state);
         }));
-        store::load_thumbs(&list, |i, p| {
-            let id = list[i].id.clone();
-            let _ = weak.upgrade_in_event_loop(move |_| with_state(|state| {
-                let mut s = state.borrow_mut();
-                s.shop.thumbs.insert(id, Image::from_rgba8(p));
-                if ok(&s) {
-                    s.show_shop();
-                }
-            }));
-        });
     });
 }
 

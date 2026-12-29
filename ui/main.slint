@@ -14,6 +14,8 @@ export struct Program { id: string, name: string, about: string, size: string, i
 export struct Starter { id: string, name: string, about: string, initial: string, icon: image, has-icon: bool, on: bool, locked: bool, warn: bool, shield: bool, can-show: bool }
 export struct Setting { id: string, group: string, name: string, about: string, on: bool, shield: bool, warn: bool }
 export struct Fresh { id: string, name: string, about: string, initial: string, icon: image, has-icon: bool, working: bool }
+// Un aparato con su driver. page: su fabricante tiene página de drivers.
+export struct DriverRow { name: string, about: string, warn: bool, page: bool }
 export struct Gauge { name: string, value: string, about: string, level: float }
 export struct Heat { name: string, value: string, about: string, hot: bool }
 export struct Question { title: string, text: string, warning: string, ok: string, cancel: string }
@@ -354,6 +356,24 @@ component FreshView inherits Card {
     }
 }
 
+component PartView inherits Card {
+    in property <DriverRow> item;
+    callback open;
+    height: 56px;
+    HorizontalLayout {
+        padding-left: 18px; padding-right: 12px; spacing: 15px;
+        VerticalLayout {
+            alignment: center; horizontal-stretch: 1; spacing: 2px;
+            Text { text: root.item.name; color: Theme.text; font-weight: 600; overflow: elide; }
+            Text { text: root.item.about; color: root.item.warn ? Theme.warn : Theme.muted; font-size: 12.5px; overflow: elide; }
+        }
+        if root.item.page: VerticalLayout {
+            alignment: center;
+            Button { height: 34px; text: T.t("Página del fabricante", "Maker's page"); label: self.text + ": " + root.item.name; clicked => { root.open(); } }
+        }
+    }
+}
+
 component LeftView inherits Rectangle {
     in property <Left> item;
     in property <bool> enabled;
@@ -458,6 +478,8 @@ export component MainWindow inherits Window {
     in property <string> startup-note;
     in property <bool> switching;
 
+    // 0 privacidad, 1 optimizar
+    in-out property <int> guard-tab;
     in property <[Setting]> protections;
     in property <string> privacy-note;
     in property <bool> protecting;
@@ -484,7 +506,16 @@ export component MainWindow inherits Window {
     in property <[Offer]> offers;
     in property <string> shop-note;
     in property <bool> shop-more;
+    in property <bool> shop-again;
     in property <bool> shop-loading;
+
+    // 0 programas, 1 drivers
+    in-out property <int> update-tab;
+    in property <[Fresh]> driver-offers;
+    in property <[DriverRow]> parts;
+    in property <string> drivers-note;
+    in property <bool> seeking;
+    in property <bool> fitting;
 
     in property <[Fresh]> updates;
     in property <string> updates-note;
@@ -531,6 +562,7 @@ export component MainWindow inherits Window {
     callback left-resume(int);
     callback switch-protection(string);
     callback protect-all();
+    callback guard-tabbed(int);
     callback look-tabbed(int);
     callback choose-look(string);
     callback restore-look();
@@ -547,6 +579,10 @@ export component MainWindow inherits Window {
     callback act-offer(string);
     callback open-offer(string);
     callback check-updates();
+    callback update-tabbed(int);
+    callback check-drivers();
+    callback install-driver(string);
+    callback open-part(int);
     callback update-app(string);
     callback stop-updates();
     callback switch-updates-auto();
@@ -865,8 +901,12 @@ export component MainWindow inherits Window {
                 padding: 36px; padding-bottom: 0px; padding-right: 22px; spacing: 16px;
                 HorizontalLayout {
                     padding-right: 14px; spacing: 16px;
-                    Title { horizontal-stretch: 1; text: T.t("Privacidad", "Privacy"); note: root.privacy-note; }
-                    VerticalLayout { alignment: center; Button { primary: true; text: T.t("Proteger todo", "Protect everything"); enabled: root.can-protect && !root.protecting; clicked => { root.protect-all(); } } }
+                    Title { horizontal-stretch: 1; text: root.guard-tab == 0 ? T.t("Privacidad", "Privacy") : T.t("Optimizar Windows", "Optimise Windows"); note: root.privacy-note; }
+                    VerticalLayout { alignment: center; Button { primary: true; text: root.guard-tab == 0 ? T.t("Proteger todo", "Protect everything") : T.t("Activar lo recomendado", "Turn on recommended"); enabled: root.can-protect && !root.protecting; clicked => { root.protect-all(); } } }
+                }
+                HorizontalLayout {
+                    spacing: 6px; alignment: start;
+                    for name[i] in [T.t("Privacidad", "Privacy"), T.t("Optimizar", "Optimise")]: Filter { text: name; on: root.guard-tab == i; clicked => { root.guard-tabbed(i); } }
                 }
                 Scroll {
                     vertical-stretch: 1;
@@ -941,7 +981,7 @@ export component MainWindow inherits Window {
                     vertical-stretch: 1;
                     content: shelf.height + (root.shop-more ? 76px : 20px);
                     shelf := Offers { y: 0px; width: 100%; items: root.offers; photo: root.shop-tab == 0; act(id) => { root.act-offer(id); } page(id) => { root.open-offer(id); } }
-                    if root.shop-more: Button { y: shelf.height + 8px; width: 190px; text: root.offers.length == 0 ? T.t("Probar otra vez", "Try again") : T.t("Ver más fotos", "See more photos"); clicked => { root.shop-next(); } }
+                    if root.shop-more: Button { y: shelf.height + 8px; width: 190px; text: root.shop-again ? T.t("Probar otra vez", "Try again") : T.t("Ver más fotos", "See more photos"); clicked => { root.shop-next(); } }
                 }
             }
 
@@ -950,16 +990,32 @@ export component MainWindow inherits Window {
                 padding: 36px; padding-bottom: 0px; padding-right: 22px; spacing: 16px;
                 HorizontalLayout {
                     padding-right: 14px; spacing: 10px;
-                    Title { horizontal-stretch: 1; text: T.t("Actualizar", "Updates"); note: root.updates-note; }
-                    VerticalLayout { alignment: center; Button { text: T.t("Buscar", "Check"); primary: root.updates.length == 0; enabled: !root.checking && !root.updating; clicked => { root.check-updates(); } } }
-                    if root.updates.length > 1 && !root.updating: VerticalLayout { alignment: center; Button { primary: true; text: T.t("Actualizar todos", "Update all"); enabled: !root.checking; clicked => { root.update-app(""); } } }
-                    if root.updating && root.updating-many: VerticalLayout { alignment: center; Button { text: T.t("Parar después de este", "Stop after this one"); enabled: !root.stopping; clicked => { root.stop-updates(); } } }
+                    Title { horizontal-stretch: 1; text: T.t("Actualizar", "Updates"); note: root.update-tab == 0 ? root.updates-note : root.drivers-note; }
+                    if root.update-tab == 1: VerticalLayout { alignment: center; Button { text: T.t("Buscar", "Check"); primary: root.driver-offers.length == 0; enabled: !root.seeking && !root.fitting; clicked => { root.check-drivers(); } } }
+                    if root.update-tab == 1 && root.driver-offers.length > 1: VerticalLayout { alignment: center; Button { primary: true; text: T.t("Instalar todos", "Install all"); enabled: !root.seeking && !root.fitting; clicked => { root.install-driver(""); } } }
+                    if root.update-tab == 0: VerticalLayout { alignment: center; Button { text: T.t("Buscar", "Check"); primary: root.updates.length == 0; enabled: !root.checking && !root.updating; clicked => { root.check-updates(); } } }
+                    if root.update-tab == 0 && root.updates.length > 1 && !root.updating: VerticalLayout { alignment: center; Button { primary: true; text: T.t("Actualizar todos", "Update all"); enabled: !root.checking; clicked => { root.update-app(""); } } }
+                    if root.update-tab == 0 && root.updating && root.updating-many: VerticalLayout { alignment: center; Button { text: T.t("Parar después de este", "Stop after this one"); enabled: !root.stopping; clicked => { root.stop-updates(); } } }
                 }
                 HorizontalLayout {
+                    spacing: 6px; alignment: start;
+                    for name[i] in [T.t("Programas", "Apps"), T.t("Drivers", "Drivers")]: Filter { text: name; on: root.update-tab == i; clicked => { root.update-tabbed(i); } }
+                }
+                if root.update-tab == 1: Scroll {
+                    vertical-stretch: 1;
+                    content: gear.preferred-height + 28px;
+                    gear := VerticalLayout {
+                        alignment: start; spacing: 7px; width: 100%;
+                        for item in root.driver-offers: FreshView { item: item; enabled: !root.seeking && !root.fitting; update => { root.install-driver(item.id); } }
+                        if root.parts.length > 0: Text { text: T.t("En este equipo", "On this PC"); color: Theme.muted; font-weight: 600; font-size: 13px; height: 26px; vertical-alignment: bottom; }
+                        for item[i] in root.parts: PartView { item: item; open => { root.open-part(i); } }
+                    }
+                }
+                if root.update-tab == 0: HorizontalLayout {
                     alignment: start;
                     Tick { text: T.t("Buscar cada vez que se abra Brisa", "Check every time Brisa opens"); on: root.updates-auto; clicked => { root.switch-updates-auto(); } }
                 }
-                Scroll {
+                if root.update-tab == 0: Scroll {
                     vertical-stretch: 1;
                     content: fresh.preferred-height + 28px;
                     fresh := VerticalLayout {

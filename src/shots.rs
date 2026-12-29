@@ -351,8 +351,8 @@ fn uninstall_steps(fake: &Rc<Fake>) -> VecDeque<Step> {
         ui.invoke_switch_language();
         ui.window().set_size(LogicalSize::new(860.0, 580.0));
     }, |_ui, _f| false);
-    step("restos-ocupado", 15000, |ui, f| { f.hold(); ui.invoke_left_recycle() }, |ui, _f| !ui.get_removing() && ui.get_asking());
-    step("restos-fin", 15000, |ui, f| {
+    step("restos-ocupado", 40000, |ui, f| { f.hold(); ui.invoke_left_recycle() }, |ui, _f| !ui.get_removing() && ui.get_asking());
+    step("restos-fin", 40000, |ui, f| {
         let q = ui.get_question();
         check(q.title.contains("sort.exe") && q.ok == "Try again" && f.dir.join("resto").join("log.txt").exists(), "dice qué programa impide borrar");
         f.release();
@@ -470,7 +470,15 @@ fn shop_steps(home: PathBuf) -> VecDeque<Step> {
     let mut step = |name, wait, act: Act, until: fn(&MainWindow) -> bool| steps.push_back((name, wait, act, Some(Box::new(until))));
     let quiet: fn(&MainWindow) -> bool = |ui| !ui.get_dressing() && ui.get_offers().iter().all(|o| !o.working);
     step("tienda-fondos", 20000, Box::new(|ui| ui.invoke_go(7)), |ui| ui.get_offers().iter().filter(|o| o.has_preview).count() > 9);
-    step("", 700, Box::new(|ui| { check(ui.get_offers().row_count() > 9 && ui.get_shop_more(), "enseña fotos de Wikimedia"); ui.invoke_shop_tabbed(1) }), |_| false);
+    step("", 700, Box::new(|ui| { check(ui.get_offers().row_count() > 9 && ui.get_shop_more(), "enseña fotos de Wikimedia"); }), |_| false);
+    for (i, name) in ["tienda-bosques", "tienda-mar", "tienda-espacio", "tienda-ciudades", "tienda-aves"].into_iter().enumerate() {
+        step(name, 20000, Box::new(move |ui| {
+            ui.invoke_shop_topic_chosen(i as i32 + 1);
+            check(ui.get_offers().row_count() >= 20 && !ui.get_shop_loading(), "el tema enseña sus fotos al momento");
+        }), |ui| ui.get_offers().iter().all(|o| o.has_preview));
+        step("", 0, Box::new(|ui| check(ui.get_offers().iter().all(|o| o.has_preview) && !ui.get_shop_again(), "llegan todas las miniaturas")), |_| true);
+    }
+    step("", 0, Box::new(|ui| ui.invoke_shop_tabbed(1)), |_| true);
     step("tienda-punteros", 20000, Box::new(|ui| {
         check(ui.get_offers().row_count() == 10, "diez juegos de punteros");
         ui.invoke_act_offer("punto-negro".into());
@@ -563,6 +571,29 @@ fn update_steps() -> VecDeque<Step> {
         check(ui.get_question().title == "2 programas actualizados" && ui.get_question_items().row_count() == 1 && ui.get_updates().row_count() == 1, "cuenta lo que salió bien y lo que no");
         ui.invoke_answer(true);
     }), |_| false);
+    step("drivers", 9000, Box::new(|ui| ui.invoke_update_tabbed(1)), |ui| ui.get_parts().row_count() > 0);
+    step("", 9000, Box::new(|ui| {
+        check(ui.get_parts().row_count() > 0 && ui.get_driver_offers().row_count() == 0 && !ui.get_seeking(), "enseña los drivers del equipo sin usar internet");
+        ui.invoke_check_drivers();
+    }), |ui| !ui.get_seeking());
+    step("drivers-pregunta", 400, Box::new(|ui| {
+        check(ui.get_driver_offers().row_count() == 2, "enseña los drivers más nuevos");
+        ui.invoke_install_driver("".into());
+        check(ui.get_asking() && ui.get_question_items().row_count() == 2 && !ui.get_question().warning.is_empty(), "avisa y pregunta antes de instalar");
+    }), |_| false);
+    step("", 9000, Box::new(|ui| { ui.invoke_answer(true); check(ui.get_fitting() && ui.get_driver_offers().iter().all(|o| o.working), "dice cuáles está instalando") }), |ui| !ui.get_fitting() && !ui.get_seeking());
+    step("drivers-fin", 300, Box::new(|ui| check(ui.get_question().title == "Faltó alguno" && ui.get_question().text.contains("Reinicia") && ui.get_driver_offers().row_count() == 1, "cuenta lo que faltó y si hay que reiniciar")), |_| false);
+    step("drivers-ingles", 500, Box::new(|ui| {
+        ui.invoke_answer(true);
+        ui.invoke_switch_language();
+        ui.invoke_switch_theme();
+        ui.window().set_size(LogicalSize::new(860.0, 580.0));
+    }), |_| false);
+    step("", 300, Box::new(|ui| {
+        ui.invoke_switch_language();
+        ui.invoke_switch_theme();
+        ui.invoke_update_tabbed(0);
+    }), |_| false);
     step("versiones-claro", 700, Box::new(|ui| {
         ui.invoke_switch_theme();
         ui.invoke_switch_language();
@@ -597,6 +628,27 @@ fn privacy_steps(home: PathBuf) -> VecDeque<Step> {
         ui.invoke_switch_language();
         ui.window().set_size(LogicalSize::new(860.0, 580.0));
     }), |_| false);
+    step("optimizar-ingles", 400, Box::new(|ui| ui.invoke_guard_tabbed(1)), |_| false);
+    step("optimizar", 400, Box::new(|ui| {
+        ui.window().set_size(LogicalSize::new(1080.0, 720.0));
+        ui.invoke_switch_theme();
+        ui.invoke_switch_language();
+        check(ui.get_protections().row_count() == 7 && on(ui) == 0 && ui.get_can_protect(), "la otra pestaña trae los ajustes de optimización");
+    }), |_| false);
+    step("", 5000, Box::new(|ui| {
+        ui.invoke_protect_all();
+        check(ui.get_asking() && ui.get_question_items().row_count() == 4 && !ui.get_question_items().iter().any(|t| t.contains("núcleo")), "lo recomendado no baja la protección");
+        ui.invoke_answer(true);
+    }), |ui| !ui.get_protecting() && ui.get_asking());
+    step("optimizar-nucleo", 400, Box::new(|ui| {
+        check(on(ui) == 4 && !ui.get_can_protect(), "activa lo recomendado");
+        ui.invoke_answer(true);
+        ui.invoke_switch_protection("integrity".into());
+        check(ui.get_asking() && ui.get_question().warning.contains("programa malicioso") && on(ui) == 4, "avisa antes de tocar el aislamiento del núcleo");
+    }), |_| false);
+    step("", 5000, Box::new(|ui| { ui.invoke_answer(false); check(on(ui) == 4, "decir que no lo deja como está"); ui.invoke_switch_protection("integrity".into()); ui.invoke_answer(true) }), |ui| !ui.get_protecting() && ui.get_asking());
+    step("", 5000, Box::new(|ui| { check(on(ui) == 5 && ui.get_question().title.starts_with("Reinicia"), "pide reiniciar"); ui.invoke_answer(true); ui.invoke_switch_protection("integrity".into()) }), |ui| !ui.get_protecting() && ui.get_asking());
+    step("", 300, Box::new(|ui| { check(on(ui) == 4, "se puede deshacer"); ui.invoke_answer(true) }), |_| false);
     steps
 }
 

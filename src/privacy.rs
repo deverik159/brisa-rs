@@ -1,4 +1,4 @@
-//! Ajustes de privacidad de Windows. Cada uno se aplica entero o no se aplica, y se puede deshacer.
+//! Ajustes de Windows para la privacidad y para que vaya más ligero. Cada uno se aplica entero o no se aplica, y se puede deshacer.
 
 use crate::{
     originals::{self, Hive, Originals, Spot, hex, spot, unhex},
@@ -8,6 +8,7 @@ use windows::{
     Win32::{
         Foundation::{E_ACCESSDENIED, E_INVALIDARG, ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, VARIANT_BOOL},
         System::Services::*,
+        UI::WindowsAndMessaging::*,
     },
     core::{Error, HSTRING, PCWSTR, Result, w},
 };
@@ -16,16 +17,79 @@ type Two = (&'static str, &'static str);
 
 pub enum Action {
     Registry(Spot, u32),
-    Service(&'static str),
+    /// Con cómo arranca de fábrica: 2 automático, 2d automático con retraso, 3 cuando hace falta.
+    Service(&'static str, &'static str),
     Task(&'static str),
+    Effect(Effect),
+}
+
+/// Efectos que Windows cambia al momento, sin tocar el registro a mano.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Effect {
+    /// Las ventanas al abrirse, minimizarse y cerrarse.
+    Windows,
+    /// Lo que se mueve dentro de las ventanas.
+    Controls,
+    /// Los milisegundos que tarda en abrirse un submenú.
+    Menus,
+}
+
+impl Effect {
+    /// Cómo queda al aplicarlo y cómo viene de fábrica.
+    fn values(self) -> (u32, u32) {
+        match self {
+            Effect::Windows | Effect::Controls => (0, 1),
+            Effect::Menus => (100, 400),
+        }
+    }
+    fn get(self) -> Result<u32> {
+        let (mut n, mut info) = (0u32, ANIMATIONINFO { cbSize: size_of::<ANIMATIONINFO>() as u32, iMinAnimate: 0 });
+        let none = SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0);
+        unsafe {
+            match self {
+                Effect::Windows => SystemParametersInfoW(SPI_GETANIMATION, info.cbSize, Some(&raw mut info as _), none).map(|()| u32::from(info.iMinAnimate != 0)),
+                Effect::Controls => SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some(&raw mut n as _), none).map(|()| u32::from(n != 0)),
+                Effect::Menus => SystemParametersInfoW(SPI_GETMENUSHOWDELAY, 0, Some(&raw mut n as _), none).map(|()| n),
+            }
+        }
+    }
+    fn set(self, v: u32) -> Result<()> {
+        // Las pruebas no cambian el equipo de verdad.
+        if originals::sandbox::prefix().is_some() {
+            return Err(Error::from_hresult(E_ACCESSDENIED));
+        }
+        let mut info = ANIMATIONINFO { cbSize: size_of::<ANIMATIONINFO>() as u32, iMinAnimate: v as i32 };
+        let save = SPIF_UPDATEINIFILE | SPIF_SENDCHANGE;
+        unsafe {
+            match self {
+                Effect::Windows => SystemParametersInfoW(SPI_SETANIMATION, info.cbSize, Some(&raw mut info as _), save),
+                // Este recibe el valor en lugar de una dirección.
+                Effect::Controls => SystemParametersInfoW(SPI_SETCLIENTAREAANIMATION, 0, Some(v as usize as _), save),
+                Effect::Menus => SystemParametersInfoW(SPI_SETMENUSHOWDELAY, v, None, save),
+            }
+        }
+    }
+}
+
+/// En qué parte de la página sale.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Page {
+    Privacy,
+    Speed,
 }
 
 pub struct Setting {
     pub id: &'static str,
     pub title: Two,
     pub about: Two,
+    pub page: Page,
+    pub group: Two,
     /// Cambia todo el equipo, no solo esta cuenta.
     pub shared: bool,
+    /// Entra en el botón que los activa todos: casi nadie lo echará en falta.
+    pub advised: bool,
+    /// Baja la protección del equipo: se explica y se pregunta antes.
+    pub warning: Option<Two>,
     pub actions: Vec<Action>,
 }
 
@@ -40,16 +104,18 @@ impl Action {
     pub fn key(&self) -> String {
         match self {
             Action::Registry(s, _) => format!("privacy|{}|{}|{}", if s.hive == Hive::User { "cu" } else { "lm" }, s.path, s.name),
-            Action::Service(n) => format!("privacy|service|{n}"),
+            Action::Service(n, _) => format!("privacy|service|{n}"),
             Action::Task(n) => format!("privacy|task|{n}"),
+            Action::Effect(e) => format!("privacy|effect|{e:?}"),
         }
     }
     fn exists(&self) -> bool {
         match self {
             Action::Registry(..) => true,
-            // Las pruebas no tocan servicios ni tareas.
+            // Las pruebas no tocan servicios, tareas ni efectos.
             _ if originals::sandbox::prefix().is_some() => false,
-            Action::Service(n) => start_type(n).number().is_ok_and(|v| v.is_some()),
+            Action::Effect(e) => e.get().is_ok(),
+            Action::Service(n, _) => start_type(n).number().is_ok_and(|v| v.is_some()),
             Action::Task(n) => !startup::find_task(n).is_err_and(|e| [ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND].iter().any(|c| c.to_hresult() == e.code())),
         }
     }
@@ -57,14 +123,16 @@ impl Action {
     fn applied(&self) -> Option<bool> {
         match self {
             Action::Registry(s, v) => s.number().ok().map(|n| n == Some(*v)),
-            Action::Service(n) => start_type(n).number().ok().map(|n| n == Some(SERVICE_DISABLED.0)),
+            Action::Effect(e) => e.get().ok().map(|n| n == e.values().0),
+            Action::Service(n, _) => start_type(n).number().ok().map(|n| n == Some(SERVICE_DISABLED.0)),
             Action::Task(n) => unsafe { startup::find_task(n).and_then(|t| t.Enabled()) }.ok().map(|on| !on.as_bool()),
         }
     }
     fn capture(&self) -> Result<String> {
         match self {
             Action::Registry(s, _) => s.capture(),
-            Action::Service(n) => {
+            Action::Effect(e) => Ok(e.get()?.to_string()),
+            Action::Service(n, _) => {
                 let delayed = Spot { name: "DelayedAutostart".into(), ..start_type(n) };
                 Ok(format!("{}{}", start_type(n).number()?.unwrap_or(SERVICE_DEMAND_START.0), if delayed.number()? == Some(1) { "d" } else { "" }))
             }
@@ -74,7 +142,8 @@ impl Action {
     fn apply(&self) -> Result<()> {
         match self {
             Action::Registry(s, v) => s.set_number(*v),
-            Action::Service(n) => service(n, |s| unsafe {
+            Action::Effect(e) => e.set(e.values().0),
+            Action::Service(n, _) => service(n, |s| unsafe {
                 configure(s, SERVICE_DISABLED, false)?;
                 // Si no se detiene ahora, ya no arrancará en el próximo inicio.
                 let _ = ControlService(s, SERVICE_CONTROL_STOP, &mut SERVICE_STATUS::default());
@@ -87,8 +156,9 @@ impl Action {
     fn restore(&self, saved: Option<&str>) -> Result<()> {
         match self {
             Action::Registry(s, _) => s.restore(saved.unwrap_or_default()),
-            Action::Service(n) => {
-                let saved = saved.unwrap_or("2");
+            Action::Effect(e) => e.set(saved.and_then(|s| s.parse().ok()).unwrap_or(e.values().1)),
+            Action::Service(n, factory) => {
+                let saved = saved.unwrap_or(factory);
                 let kind = SERVICE_START_TYPE(saved.trim_end_matches('d').parse().ok().filter(|n| (2..=4).contains(n)).unwrap_or(2));
                 service(n, |s| unsafe {
                     configure(s, kind, saved.ends_with('d'))?;
@@ -304,6 +374,71 @@ fn work(all: &[Setting], line: &str) -> Result<()> {
 // ---------- Lista ----------
 
 pub fn catalogue() -> Vec<Setting> {
+    let mut list = private();
+    list.extend(lighter());
+    for s in &mut list {
+        s.actions.retain(Action::exists);
+    }
+    list.retain(|s| !s.actions.is_empty());
+    list
+}
+
+/// Solo cambios que se notan o que apagan algo que mucha gente no usa. Lo que Windows necesita para protegerse o
+/// actualizarse (antivirus, actualizaciones, control de cuentas) no está, y no debe estar.
+fn lighter() -> Vec<Setting> {
+    use Hive::{Machine, User};
+    const LOOK: Two = ("Más ágil", "Snappier");
+    const BACK: Two = ("En segundo plano", "In the background");
+    const SERVICES: Two = ("Servicios que quizá no usas", "Services you may not use");
+    const LESS: Two = ("Baja la protección", "Lowers protection");
+    let reg = |hive, path: &str, name: &str, value| Action::Registry(spot(hive, path, name), value);
+    let new = |id, group, shared, advised, title, about, actions| Setting { id, title, about, page: Page::Speed, group, shared, advised, warning: None, actions };
+    let service = |id, advised, title, about, names: &[(&'static str, &'static str)]| new(id, SERVICES, true, advised, title, about, names.iter().map(|n| Action::Service(n.0, n.1)).collect());
+    vec![
+        new("effects", LOOK, false, true, ("Quitar las animaciones", "Turn off animations"),
+            ("Las ventanas y la barra de tareas responden sin animarse. Brisa también deja de moverse.", "Windows and the taskbar respond without animating. Brisa stops moving too."),
+            vec![Action::Effect(Effect::Windows), Action::Effect(Effect::Controls), reg(User, r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced", "TaskbarAnimations", 0)]),
+        new("menus", LOOK, false, true, ("Menús sin espera", "Menus without delay"),
+            ("Los submenús se abren casi al momento en vez de esperar casi medio segundo.", "Submenus open almost at once instead of waiting nearly half a second."),
+            vec![Action::Effect(Effect::Menus)]),
+        new("capture", LOOK, false, true, ("Apagar la grabación de juegos", "Turn off game recording"),
+            ("Windows no graba partidas en segundo plano. Con Windows + G ya no podrás grabar.", "Windows doesn't record games in the background. You can't record with Windows + G."),
+            vec![reg(User, r"System\GameConfigStore", "GameDVR_Enabled", 0), reg(User, r"Software\Microsoft\Windows\CurrentVersion\GameDVR", "AppCaptureEnabled", 0)]),
+        new("edge-idle", BACK, true, true, ("Cerrar Edge del todo", "Close Edge completely"),
+            ("Edge no se queda abierto en segundo plano ni se carga al iniciar Windows.", "Edge doesn't stay open in the background or load when Windows starts."),
+            vec![reg(Machine, r"SOFTWARE\Policies\Microsoft\Edge", "StartupBoostEnabled", 0), reg(Machine, r"SOFTWARE\Policies\Microsoft\Edge", "BackgroundModeEnabled", 0)]),
+        new("delivery", BACK, true, true, ("No compartir actualizaciones", "Don't share updates"),
+            ("Tu equipo no envía a otros las actualizaciones que ya descargó.", "Your PC doesn't send others the updates it has already downloaded."),
+            vec![reg(Machine, r"SOFTWARE\Policies\Microsoft\Windows\DeliveryOptimization", "DODownloadMode", 0)]),
+        new("widgets", BACK, true, false, ("Quitar los widgets y las noticias", "Remove widgets and news"),
+            ("Quita el panel de widgets, con el tiempo y las noticias, y lo que deja abierto.", "Removes the widgets board, with weather and news, and what it leaves running."),
+            vec![reg(Machine, r"SOFTWARE\Policies\Microsoft\Dsh", "AllowNewsAndInterests", 0)]),
+        new("background", BACK, true, false, ("Parar las aplicaciones de la Store cerradas", "Stop closed Store apps"),
+            ("No funcionan mientras están cerradas. Correo, alarmas o chats pueden no avisarte.", "They don't run while closed. Mail, alarms or chats may not notify you."),
+            vec![reg(Machine, r"SOFTWARE\Policies\Microsoft\Windows\AppPrivacy", "LetAppsRunInBackground", 2)]),
+        service("fax", true, ("Apagar el fax", "Turn off fax"), ("Sirve para enviar y recibir faxes.", "It sends and receives faxes."), &[("Fax", "3")]),
+        service("demo", true, ("Apagar la demostración de tienda", "Turn off retail demo"), ("Es el modo de exposición de los equipos en venta.", "It's the display mode of PCs on sale."), &[("RetailDemo", "3")]),
+        service("maps", true, ("Apagar los mapas sin conexión", "Turn off offline maps"), ("Descarga y actualiza mapas para la aplicación Mapas.", "Downloads and updates maps for the Maps app."), &[("MapsBroker", "2d")]),
+        service("wallet", true, ("Apagar la cartera y los pagos por contacto", "Turn off wallet and contactless payments"), ("Sirve para pagar acercando el equipo. Casi ningún PC puede.", "It's for paying by tapping the PC. Hardly any PC can."), &[("WalletService", "3"), ("SEMgrSvc", "3")]),
+        service("player", true, ("Dejar de compartir música", "Stop sharing music"), ("El Reproductor antiguo ya no comparte su biblioteca por la red.", "The old Media Player no longer shares its library over the network."), &[("WMPNetworkSvc", "3")]),
+        service("xbox", false, ("Apagar los servicios de Xbox", "Turn off Xbox services"), ("No lo actives si usas Game Pass, un mando de Xbox o partidas guardadas en la nube.", "Leave it off if you use Game Pass, an Xbox controller or cloud saves."),
+            &[("XblAuthManager", "3"), ("XblGameSave", "3"), ("XboxNetApiSvc", "3"), ("XboxGipSvc", "3")]),
+        service("printing", false, ("Apagar la impresión", "Turn off printing"), ("Solo si no imprimes nunca: tampoco podrás guardar en PDF desde «Imprimir».", "Only if you never print: “Print to PDF” stops working too."), &[("Spooler", "2")]),
+        service("cards", false, ("Apagar las tarjetas inteligentes", "Turn off smart cards"), ("No lo actives si entras con tarjeta o usas un DNI electrónico.", "Leave it off if you sign in with a card or use an electronic ID."), &[("SCardSvr", "3"), ("ScDeviceEnum", "3")]),
+        service("hotspot", false, ("Apagar la zona con cobertura móvil", "Turn off the mobile hotspot"), ("Ya no podrás compartir tu internet desde este equipo.", "You can't share your internet from this PC any more."), &[("icssvc", "3")]),
+        service("sysmain", false, ("Apagar la precarga de programas", "Turn off app preloading"), ("SysMain. Libera algo de memoria, pero los programas pueden tardar más en abrirse.", "SysMain. Frees some memory, but apps may open more slowly."), &[("SysMain", "2")]),
+        service("search", false, ("Apagar el índice de búsqueda", "Turn off the search index"), ("Buscar en Inicio, el Explorador y Outlook será más lento o incompleto.", "Searching in Start, File Explorer and Outlook gets slower or incomplete."), &[("WSearch", "2d")]),
+        Setting {
+            warning: Some(("Esta protección impide que un programa malicioso se meta en el núcleo de Windows. Sin ella, algunos juegos ganan unos pocos fotogramas, y otros con antitrampas, como Valorant, pueden no abrirse.",
+                "This protection keeps malware out of the Windows kernel. Without it some games gain a few frames, and others with anti-cheat, such as Valorant, may not open.")),
+            ..new("integrity", LESS, true, false, ("Apagar el aislamiento del núcleo", "Turn off core isolation"),
+                ("También se llama integridad de memoria. Da algo más de rendimiento a cambio de seguridad.", "Also called memory integrity. A little more performance in exchange for security."),
+                vec![reg(Machine, r"SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity", "Enabled", 0)])
+        },
+    ]
+}
+
+fn private() -> Vec<Setting> {
     use Hive::{Machine, User};
     const CV: &str = r"Software\Microsoft\Windows\CurrentVersion";
     const POLICY: &str = r"SOFTWARE\Policies\Microsoft\Windows";
@@ -312,9 +447,10 @@ pub fn catalogue() -> Vec<Setting> {
     let cv = |path: &str, name: &str, value| reg(User, format!(r"{CV}\{path}"), name, value);
     let user = |path: &str, name: &str, value| reg(User, format!(r"Software\Microsoft\{path}"), name, value);
     let policy = |path: &str, name: &str, value| reg(Machine, format!(r"{POLICY}\{path}"), name, value);
-    let own = |id, title, about, actions| Setting { id, title, about, shared: false, actions };
-    let all = |id, title, about, actions| Setting { id, title, about, shared: true, actions };
-    let mut list = vec![
+    let new = |id, title, about, actions, shared| Setting { id, title, about, page: Page::Privacy, group: if shared { ("Todo el equipo", "The whole PC") } else { ("Tu cuenta", "Your account") }, shared, advised: true, warning: None, actions };
+    let own = |id, title, about, actions| new(id, title, about, actions, false);
+    let all = |id, title, about, actions| new(id, title, about, actions, true);
+    vec![
         own("adid", ("Identificador de publicidad", "Advertising ID"),
             ("Las aplicaciones no pueden usar un identificador para mostrarte anuncios personalizados.", "Apps can't use an ID to show you personalised ads."),
             vec![cv("AdvertisingInfo", "Enabled", 0)]),
@@ -348,7 +484,7 @@ pub fn catalogue() -> Vec<Setting> {
             vec![policy("DataCollection", "AllowTelemetry", 0), policy("DataCollection", "DoNotShowFeedbackNotifications", 1)]),
         all("telemetry", ("Servicio de telemetría", "Telemetry service"),
             ("Detiene y desactiva DiagTrack, el servicio que envía los datos de uso.", "Stops and disables DiagTrack, the service that sends usage data."),
-            vec![Action::Service("DiagTrack")]),
+            vec![Action::Service("DiagTrack", "2")]),
         all("tasks", ("Tareas de recopilación", "Collection tasks"),
             ("Desactiva las tareas que analizan tus programas y cómo usas el equipo.", "Disables the tasks that analyse your apps and how you use the PC."),
             vec![Action::Task(r"\Microsoft\Windows\Application Experience\Microsoft Compatibility Appraiser"),
@@ -370,12 +506,7 @@ pub fn catalogue() -> Vec<Setting> {
         all("edge", ("Telemetría de Edge", "Edge telemetry"),
             ("Edge no envía datos de uso. Mostrará «administrado por tu organización».", "Edge doesn't send usage data. It will say “managed by your organisation”."),
             vec![reg(Machine, EDGE.into(), "DiagnosticData", 0), reg(Machine, EDGE.into(), "PersonalizationReportingEnabled", 0)]),
-    ];
-    for s in &mut list {
-        s.actions.retain(Action::exists);
-    }
-    list.retain(|s| !s.actions.is_empty());
-    list
+    ]
 }
 
 #[cfg(test)]
@@ -389,7 +520,10 @@ mod tests {
         let home = std::env::temp_dir().join(format!("brisa-privacidad-{}", std::process::id()));
         let mut store = Originals::open(&home, "privacy");
         let all = catalogue();
-        assert!(all.len() == 14, "sin servicios ni tareas: {}", all.len());
+        let on = |page| all.iter().filter(|s| s.page == page).count();
+        assert_eq!((on(Page::Privacy), on(Page::Speed)), (14, 7), "sin servicios, tareas ni efectos");
+        // Lo que baja la protección avisa siempre y nunca va en el botón de activar todos.
+        assert!(all.iter().filter(|s| s.warning.is_some()).map(|s| (s.id, s.advised, s.shared)).eq([("integrity", false, true)]));
         let mut keys: Vec<_> = all.iter().flat_map(|s| s.actions.iter().map(Action::key)).collect();
         keys.sort();
         keys.dedup();
@@ -423,7 +557,7 @@ mod tests {
         let good = spot(Hive::User, "Bien", "x");
         // Una ruta demasiado larga para el registro: falla siempre.
         let bad = spot(Hive::User, "y".repeat(300), "x");
-        let s = Setting { id: "prueba", title: ("", ""), about: ("", ""), shared: false, actions: vec![Action::Registry(good.clone(), 1), Action::Registry(bad, 1)] };
+        let s = Setting { id: "prueba", title: ("", ""), about: ("", ""), page: Page::Speed, group: ("", ""), shared: false, advised: false, warning: None, actions: vec![Action::Registry(good.clone(), 1), Action::Registry(bad, 1)] };
         assert!(s.apply().is_err());
         assert_eq!(good.capture().unwrap(), "absent");
     }
@@ -444,13 +578,32 @@ mod tests {
         assert!(!helper("00") && !helper("zz") && !helper(&hex(b"S-1-5-x\nedge\ton")));
     }
 
+    /// Nada de lo que protege o actualiza Windows puede entrar en la lista de servicios.
+    #[test]
+    fn never_touches_what_windows_needs() {
+        let all: Vec<_> = lighter().into_iter().chain(private()).collect();
+        for s in &all {
+            for a in &s.actions {
+                let key = a.key().to_lowercase();
+                assert!(!["windefend", "wuauserv", "mpssvc", "bfe", "wscsvc", "enablelua", "disableantispyware", "usosvc", "bits", "cryptsvc", "eventlog", "rpcss"].iter().any(|n| key.contains(n)), "{key}");
+                if let Action::Service(_, factory) = a {
+                    assert!(["2", "2d", "3"].contains(factory));
+                }
+            }
+        }
+        let mut ids: Vec<_> = all.iter().map(|s| s.id).collect();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), all.len());
+    }
+
     /// Solo lee: enseña cómo está este equipo.
     #[test]
     fn reads_this_pc() {
         let store = Originals::open(std::path::Path::new(r"C:\no-existe"), "privacy");
         let _com = sys::Com::new();
         for s in catalogue() {
-            println!("{:?}\t{}\t({} valores)", s.status(&store), s.title.0, s.actions.len());
+            println!("{:?}\t{:?}\t{}\t({} valores)", s.page, s.status(&store), s.title.0, s.actions.len());
         }
         assert!(sys::account().unwrap().starts_with("S-1-"));
     }

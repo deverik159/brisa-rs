@@ -4,6 +4,7 @@ mod app;
 mod art;
 mod clean;
 mod desktop;
+mod drivers;
 mod holders;
 mod launch;
 mod leftovers;
@@ -45,6 +46,12 @@ fn main() -> Result<(), slint::PlatformError> {
         && flag == privacy::HELPER
     {
         std::process::exit(i32::from(!privacy::helper(what)));
+    }
+    // Y para instalar los drivers elegidos.
+    if let [_, flag, ids] = args.as_slice()
+        && flag == drivers::HELPER
+    {
+        std::process::exit(drivers::helper(ids));
     }
     #[cfg(feature = "shots")]
     return if std::env::args().nth(1).as_deref() == Some("icon") { shots::icon(); Ok(()) } else { shots::run() };

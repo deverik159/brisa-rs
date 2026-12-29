@@ -17,10 +17,14 @@ const APPS: ((&str, &str), (&str, &str)) = (("programa", "app"), ("programas", "
 enum Ask {
     Clean,
     Protect,
+    /// Un ajuste que baja la protección del equipo.
+    Lower(Arc<crate::privacy::Setting>),
     /// El Explorador.
     Restart,
     /// Los programas con estos identificadores.
     Update(Vec<String>),
+    /// Los drivers con estos identificadores.
+    Drivers(Vec<String>),
     /// Abrir la página de la versión nueva de Brisa.
     Release,
     /// Abrir Brisa de nuevo desde el Explorador.
@@ -54,6 +58,7 @@ struct State {
     looks: look::Looks,
     shop: shop::Shop,
     updates: updates::Updates,
+    drivers: drivers::Drivers,
     perf: perf::Perf,
 }
 
@@ -101,6 +106,7 @@ macro_rules! put {
     }};
 }
 
+mod drivers;
 mod look;
 mod perf;
 mod privacy;
@@ -322,6 +328,7 @@ impl State {
         self.show_look();
         self.show_shop();
         self.show_updates();
+        self.show_drivers();
         self.show_perf();
         paint_frame(&ui);
     }
@@ -610,7 +617,7 @@ pub fn build(home: PathBuf) -> Result<MainWindow, slint::PlatformError> {
         ui: ui.as_weak(), home, lang: if sys::speaks_spanish() { Lang::Es } else { Lang::En }, dark: true,
         apps: Vec::new(), icons: Vec::new(), loaded: false, loading: false, rules: clean::catalogue(), note: None,
         scans: Scans { source: Arc::new(clean::catalogue), turn: 0, stop: Default::default(), started: std::time::Instant::now(), done_at: None, stopped: false },
-        pending: None, uninstaller: Default::default(), opened_programs: false, startup: Default::default(), privacy: Default::default(), looks: Default::default(), shop: Default::default(), updates: Default::default(), perf: Default::default(),
+        pending: None, uninstaller: Default::default(), opened_programs: false, startup: Default::default(), privacy: Default::default(), looks: Default::default(), shop: Default::default(), updates: Default::default(), drivers: Default::default(), perf: Default::default(),
     };
     for line in s.lines("settings.txt") {
         match line.trim() {
@@ -715,8 +722,10 @@ pub fn build(home: PathBuf) -> Result<MainWindow, slint::PlatformError> {
         match pending {
             Some(Ask::Clean) if yes => clean(&s),
             Some(Ask::Protect) if yes => privacy::all(&s),
+            Some(Ask::Lower(what)) if yes => privacy::lower(&s, what),
             Some(Ask::Restart) if yes => look::restart(&s),
             Some(Ask::Update(ids)) if yes => updates::install(&s, ids),
+            Some(Ask::Drivers(ids)) if yes => drivers::install(&s, ids),
             Some(Ask::Release) if yes => { let _ = sys::shell_open(crate::updates::PAGE, None, windows::core::PCWSTR::null()); }
             Some(Ask::Reopen) if yes => reopen(&s),
             Some(Ask::Uninstall(p)) if yes => uninstall::uninstall(&s, *p),
@@ -739,6 +748,7 @@ pub fn build(home: PathBuf) -> Result<MainWindow, slint::PlatformError> {
     on!(on_left_resume, |s, i| uninstall::resume(&s, i));
     on!(on_switch_protection, |s, id| privacy::switch(&s, &id));
     on!(on_protect_all, |s| privacy::ask_all(&s));
+    on!(on_guard_tabbed, |s, i| privacy::tab(&s, i));
     on!(on_look_tabbed, |s, i| { s.borrow().ui().set_look_tab(i); look::load(&s) });
     on!(on_choose_look, |s, id| look::choose(&s, &id));
     on!(on_restore_look, |s| look::restore(&s));
@@ -761,6 +771,10 @@ pub fn build(home: PathBuf) -> Result<MainWindow, slint::PlatformError> {
     on!(on_act_offer, |s, id| shop::act(&s, &id));
     on!(on_open_offer, |s, id| shop::page(&s, &id));
     on!(on_check_updates, |s| updates::check(&s));
+    on!(on_update_tabbed, |s, i| drivers::tab(&s, i));
+    on!(on_check_drivers, |s| drivers::check(&s));
+    on!(on_install_driver, |s, id| drivers::ask(&s, &id));
+    on!(on_open_part, |s, i| drivers::page(&s, i));
     on!(on_update_app, |s, id| updates::ask(&s, &id));
     on!(on_stop_updates, |s| updates::stop(&s));
     on!(on_switch_updates_auto, |s| updates::switch_auto(&s));

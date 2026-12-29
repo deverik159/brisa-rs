@@ -3,7 +3,7 @@
 
 use crate::{art, desktop::failure, launch::Icon as Pixels, originals::{hex, write_whole}};
 use regex_lite::Regex;
-use std::{ffi::c_void, fs, path::{Path, PathBuf}, sync::atomic::{AtomicU32, Ordering}, time::Duration};
+use std::{ffi::c_void, fs, path::{Path, PathBuf}, sync::{Mutex, atomic::{AtomicU32, Ordering}}, time::Duration};
 use windows::{
     Data::Json::{JsonObject, JsonValueType},
     Win32::{
@@ -354,6 +354,26 @@ pub struct Photo {
     full: String,
 }
 
+/// Las primeras fotos de cada tema vienen elegidas en Brisa: el buscador de Commons falla a ratos y dejaba temas vacíos.
+pub fn chosen(topic: usize) -> Vec<Photo> {
+    let list = include_str!("photos.txt").split('#').nth(topic + 1).unwrap_or_default();
+    list.lines().skip(1).filter_map(|l| {
+        let [title, author, license, path] = l.split('|').collect::<Vec<_>>().try_into().ok()?;
+        let (_, file) = path.rsplit_once('/')?;
+        let at = |n: u32| format!("https://thumb.wikimedia.org/wikipedia/commons/thumb/{path}/{n}px-{file}");
+        Some(Photo {
+            id: format!("File:{title}"), name: name_of(title), author: author.into(), license: license.into(),
+            page: format!("https://commons.wikimedia.org/wiki/File:{file}"), thumb: at(500), full: at(3840),
+        })
+    }).collect()
+}
+/// Por dónde sigue el buscador después de las elegidas.
+pub const AFTER_CHOSEN: u32 = 60;
+
+fn name_of(title: &str) -> String {
+    title.rsplit_once('.').map_or(title, |x| x.0).replace('_', " ")
+}
+
 const API: &str = "https://commons.wikimedia.org/w/api.php?action=query&format=json&formatversion=2&prop=imageinfo&iiprop=url%7Csize%7Cextmetadata&iiextmetadatafilter=LicenseShortName%7CArtist&iiurlwidth=500&generator=search&gsrnamespace=6&gsrlimit=30";
 
 fn encode(s: &str) -> String {
@@ -416,8 +436,7 @@ fn read_photo(p: &JsonObject) -> Result<Option<Photo>> {
         return Ok(None);
     }
     let id = p.GetNamedString(&key("title"))?.to_string();
-    let name = id.split_once(':').map_or(id.as_str(), |x| x.1);
-    let name = name.rsplit_once('.').map_or(name, |x| x.0).replace('_', " ");
+    let name = name_of(id.split_once(':').map_or(id.as_str(), |x| x.1));
     let mut author = meta("Artist");
     if author.chars().count() > 60 {
         author = author.chars().take(57).collect::<String>() + "…";
@@ -435,19 +454,35 @@ fn plain(html: &str) -> String {
 }
 
 /// Entrega cada miniatura en cuanto llega. De tres en tres, para no molestar al sitio.
-pub fn load_thumbs(list: &[Photo], ready: impl Fn(usize, Pixels) + Sync) {
-    let next = AtomicU32::new(0);
-    std::thread::scope(|t| {
-        for _ in 0..3 {
-            t.spawn(|| loop {
-                let i = next.fetch_add(1, Ordering::Relaxed) as usize;
-                let Some(p) = list.get(i) else { break };
-                if let Some(p) = fetch(&p.thumb, 3 * MB).ok().filter(|d| type_of(d) == Some("jpg")).and_then(|d| art::picture(&d, 500)) {
-                    ready(i, p);
-                }
-            });
+/// Las que fallan se piden otra vez al final; devuelve por qué falta alguna. `wanted` dice si todavía hacen falta.
+pub fn load_thumbs(list: &[Photo], wanted: impl Fn() -> bool + Sync, ready: impl Fn(&Photo, Pixels) + Sync) -> Option<Trouble> {
+    deliver(list, |p| art::picture(&fetch(&p.thumb, 3 * MB)?, 500).ok_or(Trouble::Unexpected), Duration::from_secs(2), wanted, ready)
+}
+fn deliver<T: Sync, R>(list: &[T], get: impl Fn(&T) -> Got<R> + Sync, rest: Duration, wanted: impl Fn() -> bool + Sync, ready: impl Fn(&T, R) + Sync) -> Option<Trouble> {
+    let (mut left, mut why): (Vec<&T>, _) = (list.iter().collect(), None);
+    for turn in 0..3 {
+        if left.is_empty() || !wanted() {
+            return None;
         }
-    });
+        std::thread::sleep(rest * turn);
+        let (next, failed) = (AtomicU32::new(0), Mutex::new(Vec::new()));
+        std::thread::scope(|t| {
+            for _ in 0..3 {
+                t.spawn(|| {
+                    while let Some(&p) = left.get(next.fetch_add(1, Ordering::Relaxed) as usize).filter(|_| wanted()) {
+                        match get(p) {
+                            Ok(r) => ready(p, r),
+                            Err(e) => failed.lock().unwrap().push((p, e)),
+                        }
+                    }
+                });
+            }
+        });
+        let failed = failed.into_inner().unwrap();
+        why = failed.first().map(|f| f.1.clone());
+        left = failed.into_iter().map(|f| f.0).collect();
+    }
+    why.filter(|_| wanted())
 }
 
 pub fn photos_dir(home: &Path) -> PathBuf {
@@ -542,6 +577,40 @@ mod tests {
     }
 
     #[test]
+    fn every_topic_brings_its_photos() {
+        let all: Vec<Vec<Photo>> = (0..TOPICS.len()).map(chosen).collect();
+        assert!(all.iter().all(|l| l.len() >= 20), "{:?}", all.iter().map(Vec::len).collect::<Vec<_>>());
+        for p in all.iter().flatten() {
+            assert!(known(&p.thumb).is_some() && known(&p.full).is_some() && known(&p.page).is_some() && !p.author.is_empty() && !p.name.is_empty(), "{}", p.id);
+            assert!(["CC0", "CC BY", "Public domain"].iter().any(|l| p.license.starts_with(l)), "{}", p.license);
+        }
+        let mut ids: Vec<_> = all.iter().flatten().map(|p| &p.id).collect();
+        let n = ids.len();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), n);
+    }
+
+    #[test]
+    fn a_failed_thumb_is_asked_again() {
+        let list: Vec<u32> = (0..10).collect();
+        let (asked, got) = (Mutex::new(vec![]), Mutex::new(vec![]));
+        // El 3 falla la primera vez; el 7, siempre.
+        let get = |n: &u32| {
+            let mut a = asked.lock().unwrap();
+            a.push(*n);
+            if *n == 7 || (*n == 3 && a.iter().filter(|x| **x == 3).count() == 1) { Err(Trouble::Offline) } else { Ok(()) }
+        };
+        assert_eq!(deliver(&list, get, Duration::ZERO, || true, |n, ()| got.lock().unwrap().push(*n)), Some(Trouble::Offline));
+        let mut got = got.into_inner().unwrap();
+        got.sort();
+        assert_eq!(got, [0, 1, 2, 3, 4, 5, 6, 8, 9]);
+        assert_eq!(asked.lock().unwrap().len(), 13);
+        // Al cambiar de tema no se pide nada más.
+        assert_eq!(deliver(&list, |_| -> Got<()> { panic!("ya no hacía falta") }, Duration::ZERO, || false, |_, ()| ()), None);
+    }
+
+    #[test]
     fn reads_the_answer_from_commons() {
         let page = |i: i32, title: &str, w: u32, license: &str| format!(r#"{{"index":{i},"title":"File:{title}.jpg","imageinfo":[{{"width":{w},"height":2600,"thumburl":"https://upload.wikimedia.org/a/500px-{title}.jpg?utm=1","descriptionurl":"https://commons.wikimedia.org/wiki/{title}","extmetadata":{{"LicenseShortName":{{"value":"{license}"}},"Artist":{{"value":"<a href=\"x\">Ana &amp; Luis</a>"}}}}}}]}}"#);
         let json = format!(r#"{{"continue":{{"gsroffset":30}},"query":{{"pages":[{},{},{},{},{{"title":"rota"}}]}}}}"#, page(2, "Dos_montes", 5000, "CC BY-SA 4.0"), page(1, "Uno", 4800, "CC0"), page(3, "Cerrada", 4800, "All rights reserved"), page(4, "Alta", 3900, "GFDL"));
@@ -572,16 +641,17 @@ mod tests {
                 });
             }
             t.spawn(|| {
-                for (name, words) in TOPICS {
-                    std::thread::sleep(Duration::from_secs(1));
-                    let (list, next) = photos(words, 0).unwrap();
-                    println!("{}: {} fotos, siguiente {next:?}", name.0, list.len());
-                    assert!(list.len() > 3);
+                for (i, (name, words)) in TOPICS.into_iter().enumerate() {
+                    // Lo que ve la persona al abrir cada tema no depende del buscador.
+                    let (list, seen) = (chosen(i), AtomicU32::new(0));
+                    let trouble = load_thumbs(&list, || true, |_, p| { assert!(p.width() > 300); seen.fetch_add(1, Ordering::Relaxed); });
+                    println!("{}: {} de {} miniaturas {trouble:?}", name.0, seen.load(Ordering::Relaxed), list.len());
+                    assert!(trouble.is_none() && seen.load(Ordering::Relaxed) as usize == list.len());
                     if name.0 == "Espacio" {
-                        let seen = AtomicU32::new(0);
-                        load_thumbs(&list[..4], |_, p| { assert!(p.width() > 300); seen.fetch_add(1, Ordering::Relaxed); });
+                        // El buscador falla a ratos: aquí solo se cuenta.
+                        println!("  buscador: {:?}", photos(words, AFTER_CHOSEN).map(|(l, next)| (l.len(), next)));
                         let f = install_photo(&home, &list[0]).unwrap();
-                        println!("{}: {} KB, {} miniaturas", f.display(), fs::metadata(&f).unwrap().len() / 1024, seen.load(Ordering::Relaxed));
+                        println!("{}: {} KB", f.display(), fs::metadata(&f).unwrap().len() / 1024);
                     }
                 }
             });
