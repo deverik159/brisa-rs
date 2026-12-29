@@ -10,8 +10,9 @@
 - **Startup.** Everything that opens with Windows, and one switch to turn each thing off. It uses the same switches as Task Manager, so nothing is deleted.
 - **Privacy.** 16 Windows settings for ads, tracking and suggestions, explained in one line each. Turning one back gives you the exact value you had.
 - **Personalise.** Wallpapers, pointers, icons and colours. Bring your own sets, and get back what you had with one button.
-- **Store.** Free, openly licensed wallpapers, pointers and icons, each downloaded from its author's page with its author and licence shown.
+- **Store.** Free, openly licensed wallpapers, pointers and icons (complete sets in 11, Mac and minimal styles among them), each downloaded from its author's page with its author and licence shown.
 - **Updates.** New versions of your apps through winget, the Windows package manager. Update one or all of them.
+- **Light.** It draws its own window without using the graphics card.
 - **Performance.** Processor, memory, graphics and disk use, with a one-minute chart, plus disk and NVIDIA graphics temperatures. It only reads: no drivers, no fan control, and it stops when you leave the page.
 - **Private.** No accounts, no ads, no telemetry. See [when it uses the internet](#when-brisa-uses-the-internet).
 - **One file.** No installer. English and Spanish, light and dark, keyboard and screen reader support. It respects the Windows setting that turns animations off.
@@ -61,7 +62,8 @@ Only when you do one of these:
 ## What personalising does and does not do
 
 - Before the first change, Brisa saves what you had. **Restore mine** puts it back.
-- Changing icons writes a `desktop.ini` in your own folders and changes the icon of your shortcuts. It never changes the programs themselves.
+- **Windows' own** puts the pointers or icons that come with Windows, even if you had others before Brisa. You can still go back to yours afterwards.
+- Changing icons writes a `desktop.ini` in your own folders, sets the icon of those folders in the side panel of File Explorer for your account, and changes the icon of your shortcuts. It never changes the programs themselves.
 - Changing the icons of every folder and drive needs administrator rights and is off by default.
 
 These rules are in [`src/look.rs`](src/look.rs) and [`src/originals.rs`](src/originals.rs), with their tests.

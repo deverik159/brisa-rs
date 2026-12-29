@@ -61,10 +61,8 @@ pub fn own(l: Lang, name: &(String, String)) -> &str {
     if l == Lang::Es { &name.0 } else { &name.1 }
 }
 
-/// Al abrir la página o una de sus pestañas.
-pub fn load(state: &Shared) {
-    let mut s = state.borrow_mut();
-    let tab = s.ui().get_look_tab() as usize;
+/// Lo elegido otras veces y lo que se puede recuperar. La tienda también lo necesita, aunque no se haya abierto esta página.
+pub fn prepare(s: &mut State) {
     if s.looks.current.iter().all(String::is_empty) {
         for line in s.lines(CURRENT) {
             if let Some((kind, id)) = line.split_once('\t') && let Some(i) = KINDS.iter().position(|k| k.key() == kind) {
@@ -73,7 +71,14 @@ pub fn load(state: &Shared) {
         }
         s.looks.scope = Scope { folders: true, shortcuts: true, pc: false };
     }
-    refresh(&mut s);
+    refresh(s);
+}
+
+/// Al abrir la página o una de sus pestañas.
+pub fn load(state: &Shared) {
+    let mut s = state.borrow_mut();
+    let tab = s.ui().get_look_tab() as usize;
+    prepare(&mut s);
     s.show_look();
     let Some(&kind) = KINDS.get(tab) else { return };
     if std::mem::replace(&mut s.looks.loaded[tab], true) {
@@ -144,6 +149,7 @@ fn change<T: Send + 'static>(state: &Shared, work: impl FnOnce(&std::path::Path,
                     s.tell(l.pick("No se pudo cambiar", "Couldn't change it").into(), match e.message().as_str() {
                         "arrow" => l.pick("No encontré el puntero principal en esa carpeta. Busco nombres como «arrow», «normal» o «flecha».", "I couldn't find the main pointer in that folder. I look for names like “arrow” or “normal”.").into(),
                         "icons" => l.pick("No encontré iconos conocidos en esa carpeta. Busco archivos .ico con nombres como «computer», «folder» o «recycle full».", "I couldn't find known icons in that folder. I look for .ico files with names like “computer”, “folder” or “recycle full”.").into(),
+                        "shell" => l.pick("El Explorador se cerró, pero está tardando en volver. Si no aparece en un minuto, pulsa Ctrl + Mayús + Esc, elige «Ejecutar nueva tarea», escribe explorer.exe y acepta, sin marcar la casilla de administrador.", "Explorer closed, but it is taking a while to come back. If it doesn't appear within a minute, press Ctrl + Shift + Esc, choose “Run new task”, type explorer.exe and accept, leaving the administrator box unticked.").into(),
                         m => m.to_string(),
                     }, vec![]);
                 }
@@ -151,6 +157,7 @@ fn change<T: Send + 'static>(state: &Shared, work: impl FnOnce(&std::path::Path,
             let mut s = state.borrow_mut();
             refresh(&mut s);
             s.show_look();
+            s.show_shop();
         }));
     });
 }
@@ -169,9 +176,12 @@ pub fn choose(state: &Shared, id: &str) {
     }
 }
 
+/// Para un juego que solo trae las carpetas personales.
+const PERSONAL: (&str, &str) = ("Hecho. Este juego solo cambia Escritorio, Descargas, Documentos, Imágenes, Música y Videos.", "Done. This set only changes Desktop, Downloads, Documents, Pictures, Music and Videos.");
+
 fn wear(state: &Shared, kind: Kind, look: Look) {
     let scope = state.borrow().looks.scope;
-    let (id, tinted) = (look.id.clone(), look.tint.is_some());
+    let (id, tinted, general) = (look.id.clone(), look.tint.is_some(), look.files.contains_key("Carpeta"));
     change(state, move |home, o| Ok(match kind {
         Kind::Wallpaper => { look::set_wallpaper(home, o, &look)?; 0 }
         Kind::Cursors => { look::set_cursors(o, &look)?; 0 }
@@ -180,9 +190,22 @@ fn wear(state: &Shared, kind: Kind, look: Look) {
         mark(state, kind, &id);
         let mut s = state.borrow_mut();
         let l = s.lang;
+        s.shop.note = Some(if kind == Kind::Wallpaper {
+            l.pick("Hecho. Con «Recuperar lo mío» vuelves a lo que tenías.", "Done. “Restore mine” takes you back to what you had.")
+        } else if kind == Kind::Icons && !general {
+            l.pick(PERSONAL.0, PERSONAL.1)
+        } else if kind == Kind::Icons && !scope.pc {
+            l.pick("Hecho. Las demás carpetas y los discos se cambian en Personalizar, como administrador.", "Done. Other folders and drives are changed in Personalise, as administrator.")
+        } else {
+            l.pick("Hecho. Puedes volver a lo que tenías o a los originales de Windows.", "Done. You can go back to what you had, or to Windows' originals.")
+        });
         s.looks.note = if denied > 0 {
             Some(format!("{} {}", l.count(denied as u64, ("acceso directo es", "shortcut belongs"), ("accesos directos son", "shortcuts belong")),
                 l.pick("de todos los usuarios: abre Brisa como administrador para cambiarlos.", "to all users: open Brisa as administrator to change them.")))
+        } else if kind == Kind::Icons && !general {
+            Some(l.pick(PERSONAL.0, PERSONAL.1).into())
+        } else if kind == Kind::Icons && !scope.pc && !tinted {
+            Some(l.pick("Hecho. Para las demás carpetas y los discos, abre Brisa como administrador, marca la última casilla y vuelve a elegirlo.", "Done. For other folders and drives, open Brisa as administrator, tick the last box and pick it again.").into())
         } else if kind == Kind::Icons && scope.shortcuts && !tinted {
             Some(l.pick("Hecho. Este juego no incluye los accesos directos.", "Done. This set doesn't include shortcuts.").into())
         } else if kind == Kind::Icons {
@@ -215,8 +238,43 @@ pub fn forget(s: &mut State, kind: Kind) {
     }
 }
 
+impl State {
+    /// La pestaña que se ve: Personalizar y la tienda comparten los botones para volver atrás.
+    fn facing(&self) -> usize {
+        let ui = self.ui();
+        (if ui.get_page() == 7 { ui.get_shop_tab() } else { ui.get_look_tab() }) as usize
+    }
+    /// Si hay algo que recuperar de esta clase.
+    pub fn can_restore(&self, tab: usize) -> bool {
+        self.looks.changed.get(tab).copied().unwrap_or_default()
+    }
+    fn say(&mut self, text: &'static str) {
+        self.looks.note = Some(text.into());
+        self.shop.note = Some(text);
+    }
+}
+
+/// Lo que trae Windows de fábrica, aunque la persona ya tuviera otra cosa antes de Brisa.
+pub fn windows(state: &Shared) {
+    let tab = state.borrow().facing();
+    let Some(&kind @ (Kind::Cursors | Kind::Icons)) = KINDS.get(tab) else { return };
+    change(state, move |home, o| if kind == Kind::Cursors { look::windows_cursors(o).map(|()| vec![]) } else { look::windows_icons(home, o) }, move |state, failed| {
+        mark(state, kind, "");
+        let mut s = state.borrow_mut();
+        let l = s.lang;
+        s.say(if kind == Kind::Cursors {
+            l.pick("Hecho. Tienes los punteros originales de Windows.", "Done. You have Windows' original pointers.")
+        } else {
+            l.pick("Hecho. Tienes los iconos originales de Windows. Si alguno no cambia, reinicia el Explorador en Personalizar.", "Done. You have Windows' original icons. If one doesn't change, restart Explorer in Personalise.")
+        });
+        if !failed.is_empty() {
+            s.tell_left(kind, failed);
+        }
+    });
+}
+
 pub fn restore(state: &Shared) {
-    let tab = state.borrow().ui().get_look_tab() as usize;
+    let tab = state.borrow().facing();
     let Some(&kind) = KINDS.get(tab) else {
         return change(state, |_, o| look::restore_colours(o), |_, ()| ());
     };
@@ -226,17 +284,30 @@ pub fn restore(state: &Shared) {
         Kind::Icons => look::restore_icons(home, o),
     }, move |state, failed| {
         mark(state, kind, "");
+        let mut s = state.borrow_mut();
+        let l = s.lang;
+        s.say(if kind == Kind::Wallpaper {
+            l.pick("Hecho. Vuelves a tener lo de antes.", "Done. You have what you had before.")
+        } else {
+            l.pick("Hecho. Tienes lo que había antes de usar Brisa. Para los originales, pulsa «Los de Windows».", "Done. You have what was there before Brisa. For the originals, choose “Windows' own”.")
+        });
         if !failed.is_empty() {
-            let mut s = state.borrow_mut();
-            let l = s.lang;
-            let (title, text) = if kind == Kind::Wallpaper {
-                (l.pick("Falta una imagen", "An image is missing"), l.pick("Esta imagen ya no existe, así que no se pudo volver a poner:", "This image no longer exists, so it couldn't be put back:"))
-            } else {
-                (l.pick("Falta recuperar algo", "Something is left to restore"), l.pick("Para recuperar esto, abre Brisa como administrador:", "To restore these, open Brisa as administrator:"))
-            };
-            s.tell(title.into(), text.into(), failed.iter().take(8).map(|f| f.as_str().into()).collect());
+            s.tell_left(kind, failed);
         }
     });
+}
+
+impl State {
+    /// Cuenta lo que no se pudo recuperar.
+    fn tell_left(&mut self, kind: Kind, failed: Vec<String>) {
+        let l = self.lang;
+        let (title, text) = if kind == Kind::Wallpaper {
+            (l.pick("Falta una imagen", "An image is missing"), l.pick("Esta imagen ya no existe, así que no se pudo volver a poner:", "This image no longer exists, so it couldn't be put back:"))
+        } else {
+            (l.pick("Falta recuperar algo", "Something is left to restore"), l.pick("Para recuperar esto, abre Brisa como administrador:", "To restore these, open Brisa as administrator:"))
+        };
+        self.tell(title.into(), text.into(), failed.iter().take(8).map(|f| if f == look::SHARED { l.pick("Las demás carpetas y los discos", "Other folders and drives") } else { f }.into()).collect());
+    }
 }
 
 pub fn position(state: &Shared, position: i32) {

@@ -213,6 +213,21 @@ component ProgramView inherits Card {
     }
 }
 
+// Para volver a lo que había antes de Brisa o a lo que trae Windows.
+component WayBack inherits VerticalLayout {
+    in property <bool> can-restore;
+    in property <bool> from-windows;
+    in property <bool> enabled;
+    callback restore;
+    callback windows;
+    alignment: center;
+    HorizontalLayout {
+        spacing: 8px;
+        Button { glyph: "\u{e7a7}"; text: T.t("Recuperar lo mío", "Restore mine"); enabled: root.can-restore && root.enabled; clicked => { root.restore(); } }
+        if root.from-windows: Button { text: T.t("Los de Windows", "Windows' own"); label: T.t("Poner los originales de Windows", "Use Windows' originals"); enabled: root.enabled; clicked => { root.windows(); } }
+    }
+}
+
 component StarterView inherits Card {
     in property <Starter> item;
     in property <bool> enabled;
@@ -420,6 +435,7 @@ export component MainWindow inherits Window {
     in property <string> clean-note;
     in property <string> found: "";
     in property <bool> busy;
+    in property <bool> scanning;
     in property <bool> can-clean;
 
     in property <[Program]> programs;
@@ -434,6 +450,8 @@ export component MainWindow inherits Window {
     in property <string> left-title;
     in property <[Left]> left-items;
     in property <string> left-note;
+    // Programas con una revisión de restos a medias.
+    in property <[string]> left-waiting;
     in property <bool> left-ready;
 
     in property <[Starter]> starters;
@@ -450,6 +468,7 @@ export component MainWindow inherits Window {
     in property <string> look-note;
     in property <[Sample]> samples;
     in property <bool> look-changed;
+    in property <bool> shop-changed;
     in property <bool> look-loading;
     in property <bool> dressing;
     in property <bool> scope-folders;
@@ -494,6 +513,7 @@ export component MainWindow inherits Window {
     callback filtered(int);
     callback reload();
     callback scan();
+    callback stop-scan();
     callback toggle(int);
     callback ask-clean();
     callback answer(bool);
@@ -507,11 +527,14 @@ export component MainWindow inherits Window {
     callback left-reveal(string);
     callback left-recycle();
     callback left-close();
+    callback left-back();
+    callback left-resume(int);
     callback switch-protection(string);
     callback protect-all();
     callback look-tabbed(int);
     callback choose-look(string);
     callback restore-look();
+    callback windows-look();
     callback pick-look();
     callback place-wallpaper(int);
     callback switch-colour(string);
@@ -684,7 +707,20 @@ export component MainWindow inherits Window {
             // ---------- Limpieza ----------
             if root.page == 2: VerticalLayout {
                 padding: 36px; padding-bottom: 24px; padding-right: 22px; spacing: 16px;
-                Title { text: T.t("Limpieza", "Cleaning"); note: T.t("Marca lo que quieres borrar. Tus documentos, contraseñas y sesiones no se tocan.", "Tick what you want to delete. Your documents, passwords and sessions are left alone."); }
+                HorizontalLayout {
+                    padding-right: 14px; spacing: 16px;
+                    Title { horizontal-stretch: 1; text: T.t("Limpieza", "Cleaning"); note: T.t("Marca lo que quieres borrar. Tus documentos, contraseñas y sesiones no se tocan.", "Tick what you want to delete. Your documents, passwords and sessions are left alone."); }
+                    VerticalLayout {
+                        alignment: center;
+                        Button {
+                            min-width: 172px;
+                            glyph: root.scanning ? "\u{e71a}" : "\u{e72c}";
+                            text: root.scanning ? T.t("Detener", "Stop") : root.found == "" ? T.t("Analizar", "Scan") : T.t("Volver a analizar", "Scan again");
+                            enabled: root.scanning || !root.busy;
+                            clicked => { if (root.scanning) { root.stop-scan(); } else { root.scan(); } }
+                        }
+                    }
+                }
                 Scroll {
                     vertical-stretch: 1;
                     content: rows.preferred-height + 10px;
@@ -709,7 +745,6 @@ export component MainWindow inherits Window {
                                 HorizontalLayout {
                                     spacing: 10px;
                                     if !root.admin: Button { glyph: "\u{ea18}"; text: T.t("Como administrador", "As administrator"); clicked => { root.elevate(); } }
-                                    Button { text: T.t("Analizar", "Scan"); enabled: !root.busy; clicked => { root.scan(); } }
                                     Button { primary: true; text: T.t("Limpiar", "Clean"); enabled: root.can-clean && !root.busy; clicked => { root.ask-clean(); } }
                                 }
                             }
@@ -741,6 +776,17 @@ export component MainWindow inherits Window {
                         clicked => { root.programs-filtered(i); }
                     }
                 }
+                if root.left-waiting.length > 0: VerticalLayout {
+                    padding-right: 14px; spacing: 7px;
+                    for name[i] in root.left-waiting: Card {
+                        height: 54px;
+                        HorizontalLayout {
+                            padding-left: 18px; padding-right: 12px; spacing: 12px;
+                            Text { text: T.t("Restos sin revisar: ", "Leftovers to review: ") + name; color: Theme.text; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                            VerticalLayout { alignment: center; Button { height: 36px; min-width: 116px; text: T.t("Revisar", "Review"); label: self.text + ": " + name; enabled: !root.removing; clicked => { root.left-resume(i); } } }
+                        }
+                    }
+                }
                 Scroll {
                     vertical-stretch: 1;
                     content: apps.preferred-height + 28px;
@@ -754,6 +800,7 @@ export component MainWindow inherits Window {
             // ---------- Restos ----------
             if root.page == 3 && root.left-title != "": VerticalLayout {
                 padding: 36px; padding-bottom: 24px; padding-right: 22px; spacing: 16px;
+                HorizontalLayout { alignment: start; Button { height: 34px; glyph: "\u{e72b}"; text: T.t("Volver a la lista", "Back to the list"); enabled: !root.removing; clicked => { root.left-back(); } } }
                 Title {
                     text: root.left-title;
                     note: T.t("Abre cada carpeta y revisa archivo por archivo. Los datos y las piezas de Windows llegan sin marcar. Los archivos van a la papelera; de lo demás se guarda una copia.", "Open each folder and check file by file. Data and Windows items start unticked. Files go to the Recycle Bin; anything else is copied first.");
@@ -841,7 +888,7 @@ export component MainWindow inherits Window {
                 HorizontalLayout {
                     padding-right: 14px; spacing: 16px;
                     Title { horizontal-stretch: 1; text: T.t("Personalizar", "Personalise"); note: root.look-note; }
-                    VerticalLayout { alignment: center; Button { glyph: "\u{e7a7}"; text: T.t("Recuperar lo mío", "Restore mine"); enabled: root.look-changed && !root.dressing; clicked => { root.restore-look(); } } }
+                    WayBack { can-restore: root.look-changed; from-windows: root.look-tab == 1 || root.look-tab == 2; enabled: !root.dressing; restore => { root.restore-look(); } windows => { root.windows-look(); } }
                 }
                 HorizontalLayout {
                     spacing: 6px; padding-right: 14px;
@@ -877,7 +924,11 @@ export component MainWindow inherits Window {
             // ---------- Tienda ----------
             if root.page == 7: VerticalLayout {
                 padding: 36px; padding-bottom: 0px; padding-right: 22px; spacing: 16px;
-                Title { text: T.t("Tienda", "Store"); note: root.shop-note; }
+                HorizontalLayout {
+                    padding-right: 14px; spacing: 16px;
+                    Title { horizontal-stretch: 1; text: T.t("Tienda", "Store"); note: root.shop-note; }
+                    WayBack { can-restore: root.shop-changed; from-windows: root.shop-tab != 0; enabled: !root.dressing; restore => { root.restore-look(); } windows => { root.windows-look(); } }
+                }
                 HorizontalLayout {
                     spacing: 6px; alignment: start;
                     for name[i] in [T.t("Fondos", "Wallpapers"), T.t("Punteros", "Pointers"), T.t("Iconos", "Icons")]: Filter { text: name; on: root.shop-tab == i; clicked => { root.shop-tabbed(i); } }

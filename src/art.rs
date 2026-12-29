@@ -1,6 +1,7 @@
 //! Fondos, cursores e iconos dibujados por Brisa, y los archivos .ico y .cur que entiende Windows.
 
 use crate::{launch::Icon as Pixels, originals::write_whole};
+use regex_lite::Regex;
 use slint::Rgba8Pixel;
 use std::{fmt::Write as _, path::Path, sync::OnceLock};
 use windows::{
@@ -288,6 +289,23 @@ pub fn plain(p: &Pixels) -> Pixels {
 pub fn save_picture(p: &Pixels, file: &Path) -> Result<()> {
     save_sizes(file, |n| resize(p, n).map(|i| Pixels::clone_from_slice(i.as_raw(), n, n)))
 }
+/// Un dibujo SVG cuadrado de `n` píxeles, mida lo que mida el original.
+pub fn vector(svg: &str, n: u32) -> Option<Pixels> {
+    static PARTS: OnceLock<[Regex; 4]> = OnceLock::new();
+    let [root, sizes, view, number] = PARTS.get_or_init(|| [r"<svg\b[^>]*>", r#"\s(width|height)\s*=\s*["']([^"']*)["']"#, r"\sviewBox\s*=", r"^\s*[\d.]+"].map(|p| Regex::new(p).expect("expresión válida")));
+    let found = root.find(svg)?;
+    let size = |name: &str| sizes.captures_iter(found.as_str()).find(|c| &c[1] == name).and_then(|c| number.find(&c[2]).map(|m| m.as_str().trim().to_string()));
+    // Sin `viewBox`, cambiar el tamaño recortaría el dibujo en vez de escalarlo.
+    let view = if view.is_match(found.as_str()) { String::new() } else { format!(r#" viewBox="0 0 {} {}""#, size("width")?, size("height")?) };
+    let tag = sizes.replace_all(found.as_str(), "").replacen("<svg", &format!(r#"<svg width="{n}" height="{n}"{view}"#), 1);
+    let whole = format!("{}{tag}{}", &svg[..found.start()], &svg[found.end()..]);
+    slint::Image::load_from_svg_data(whole.as_bytes()).ok()?.to_rgba8().filter(|p| (p.width(), p.height()) == (n, n))
+}
+/// Cada tamaño se dibuja aparte, así los pequeños salen nítidos.
+pub fn save_vector(svg: &str, file: &Path) -> Result<()> {
+    save_sizes(file, |n| vector(svg, n))
+}
+
 fn resize(p: &Pixels, n: u32) -> Option<image::RgbaImage> {
     let i = image::RgbaImage::from_raw(p.width(), p.height(), p.as_bytes().to_vec())?;
     Some(image::imageops::resize(&i, n, n, image::imageops::FilterType::CatmullRom))
@@ -411,5 +429,19 @@ mod tests {
             assert_eq!(again.width(), 100);
         }
         assert!(picture(b"no es una foto", 100).is_none());
+    }
+
+    #[test]
+    fn vectors_scale_whole() {
+        let corner = |svg: &str, n| { let p = vector(svg, n).unwrap(); let s = p.as_slice(); (s[0].a, s[s.len() - 1].a) };
+        let body = r#"<rect width="64" height="64" fill="red"/></svg>"#;
+        // Con y sin `viewBox`, con unidades y con comillas simples: siempre llena el cuadrado.
+        for root in [r#"<svg width="64" height="64">"#, r#"<?xml version="1.0"?><svg viewBox="0 0 64 64" stroke-width="2">"#, r#"<svg height="64px" width='64px' version="1.1">"#] {
+            let svg = format!("{}{body}", root.replacen("<svg", r#"<svg xmlns="http://www.w3.org/2000/svg""#, 1));
+            for n in [16, 256] {
+                assert_eq!(corner(&svg, n), (255, 255), "{root}");
+            }
+        }
+        assert!(vector("no es un dibujo", 16).is_none() && vector("<svg>", 16).is_none());
     }
 }

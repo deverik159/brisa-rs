@@ -44,7 +44,7 @@ struct State {
     loaded: bool,
     loading: bool,
     rules: Vec<Category>,
-    scanned: bool,
+    scans: Scans,
     note: Option<String>,
     pending: Option<Ask>,
     uninstaller: uninstall::Uninstaller,
@@ -55,6 +55,19 @@ struct State {
     shop: shop::Shop,
     updates: updates::Updates,
     perf: perf::Perf,
+}
+
+/// Los análisis de Limpieza.
+struct Scans {
+    /// De dónde salen las reglas. Se leen en cada análisis: mientras Brisa está abierta aparecen carpetas nuevas.
+    source: Arc<dyn Fn() -> Vec<Category> + Send + Sync>,
+    /// Cambia con cada análisis, para descartar lo que llegue de uno detenido.
+    turn: u32,
+    stop: Arc<AtomicBool>,
+    started: std::time::Instant,
+    /// La hora del último análisis completo.
+    done_at: Option<String>,
+    stopped: bool,
 }
 
 type Shared = Rc<RefCell<State>>;
@@ -219,6 +232,7 @@ impl State {
 
     fn show_rules(&self) {
         let (ui, l) = (self.ui(), self.lang);
+        let scanning = ui.get_scanning();
         let most = self.rules.iter().filter_map(|c| c.found).map(|t| t.bytes).max().unwrap_or(0).max(1);
         let mut last = None;
         let rows = self.rules.iter().enumerate().map(|(i, c)| {
@@ -226,6 +240,7 @@ impl State {
             last = Some(c.group);
             let (status, detail) = match c.found {
                 _ if !c.allowed() => (l.pick("Requiere administrador", "Needs administrator").to_string(), String::new()),
+                None if scanning => (l.pick("Analizando…", "Scanning…").into(), String::new()),
                 None => (l.pick("Sin analizar", "Not scanned").into(), String::new()),
                 Some(t) if t.files == 0 => (l.pick("Vacío", "Empty").into(), String::new()),
                 Some(t) => (
@@ -252,17 +267,25 @@ impl State {
         put!(ui, get_rules, set_rules, rows.collect());
         let ready = self.ready();
         ui.set_can_clean(!ready.is_empty());
-        if self.scanned {
+        // Mientras se analiza o se limpia, las cuentas están a medias.
+        if ui.get_busy() {
+            return;
+        }
+        let when = match &self.scans.done_at {
+            _ if self.scans.stopped => Some(l.pick("Análisis detenido.", "Scan stopped.").to_string()),
+            at => at.as_ref().map(|t| format!("{} {t}.", l.pick("Analizado a las", "Scanned at"))),
+        };
+        if let Some(when) = when {
             let bytes = ready.iter().filter_map(|&i| self.rules[i].found).map(|t| t.bytes).sum();
-            ui.set_found(l.size(bytes).into());
-            if !ui.get_busy() {
-                ui.set_clean_note(if ready.is_empty() {
-                    l.pick("No hay nada marcado que limpiar.", "Nothing ticked to clean.").into()
-                } else {
-                    format!("{} {}", l.pick("Marcado para borrar:", "Ticked to delete:"), l.size(bytes)).into()
-                });
+            if self.scans.done_at.is_some() {
+                ui.set_found(l.size(bytes).into());
             }
-        } else if !ui.get_busy() {
+            ui.set_clean_note(if ready.is_empty() {
+                format!("{when} {}", l.pick("No hay nada marcado que limpiar.", "Nothing ticked to clean.")).into()
+            } else {
+                format!("{when} {} {}", l.pick("Marcado para borrar:", "Ticked to delete:"), l.size(bytes)).into()
+            });
+        } else {
             ui.set_clean_note(l.pick("Analiza tu equipo para ver cuánto espacio puedes liberar.", "Scan your PC to see how much space you can free up.").into());
         }
     }
@@ -378,6 +401,8 @@ fn received(state: &Shared, read: windows::core::Result<Vec<App>>) {
     s.show_launcher();
 }
 
+type Change = Box<dyn FnOnce(&MainWindow, &mut State) + Send>;
+
 fn scan(state: &Shared) {
     let mut s = state.borrow_mut();
     let ui = s.ui();
@@ -385,36 +410,74 @@ fn scan(state: &Shared) {
         return;
     }
     ui.set_busy(true);
+    ui.set_scanning(true);
     ui.set_clean_note(s.lang.pick("Analizando…", "Scanning…").into());
-    let mut rules = std::mem::take(&mut s.rules);
-    s.rules = rules.clone();
-    let weak = s.ui.clone();
+    s.scans.turn += 1;
+    s.scans.stopped = false;
+    s.scans.started = std::time::Instant::now();
+    s.scans.stop = Default::default();
+    let (weak, turn, stop, source) = (s.ui.clone(), s.scans.turn, s.scans.stop.clone(), s.scans.source.clone());
     thread::spawn(move || {
+        let send = |change: Change| {
+            let _ = weak.upgrade_in_event_loop(move |ui| with_state(|state| {
+                let mut s = state.borrow_mut();
+                if s.scans.turn == turn {
+                    change(&ui, &mut s);
+                    s.show_rules();
+                }
+            }));
+        };
+        let mut rules = source();
+        let fresh = rules.clone();
+        send(Box::new(move |_, s| {
+            // Lo que marcó la persona se conserva.
+            let old: Vec<_> = s.rules.iter().map(|c| (c.title, c.on)).collect();
+            s.rules = fresh;
+            for c in &mut s.rules {
+                c.on = old.iter().find(|o| o.0 == c.title).map_or(c.on, |o| o.1);
+            }
+        }));
         // Cada regla mira carpetas distintas; unos pocos hilos bastan y no saturan el disco.
-        let next = std::sync::Mutex::new(rules.iter_mut());
+        let next = std::sync::Mutex::new(rules.iter_mut().enumerate());
         thread::scope(|t| {
             for _ in 0..4 {
                 t.spawn(|| {
                     loop {
                         let rule = next.lock().unwrap().next();
                         match rule {
-                            Some(r) => r.scan(),
-                            None => break,
+                            Some((i, r)) if !stop.load(Ordering::Relaxed) => {
+                                r.scan();
+                                let (found, blocked) = (r.found, r.blocked);
+                                send(Box::new(move |_, s| if let Some(c) = s.rules.get_mut(i) { (c.found, c.blocked) = (found, blocked) }));
+                            }
+                            _ => break,
                         }
                     }
                 });
             }
         });
-        let _ = weak.upgrade_in_event_loop(move |ui| with_state(|state| {
-            let mut s = state.borrow_mut();
-            for (mine, new) in s.rules.iter_mut().zip(rules) {
-                (mine.found, mine.blocked) = (new.found, new.blocked);
-            }
-            s.scanned = true;
+        send(Box::new(|ui, s| {
+            s.scans.done_at = Some(sys::clock());
             ui.set_busy(false);
-            s.show_rules();
+            ui.set_scanning(false);
         }));
     });
+}
+
+/// Deja de esperar al análisis: si una carpeta no responde, se puede volver a empezar. Analizar solo lee.
+fn stop_scan(state: &Shared) {
+    let mut s = state.borrow_mut();
+    let ui = s.ui();
+    // Un doble clic en «Analizar» no debe detenerlo.
+    if !ui.get_scanning() || s.scans.started.elapsed() < std::time::Duration::from_millis(600) {
+        return;
+    }
+    s.scans.turn += 1;
+    s.scans.stop.store(true, Ordering::Relaxed);
+    s.scans.stopped = true;
+    ui.set_busy(false);
+    ui.set_scanning(false);
+    s.show_rules();
 }
 
 fn ask_clean(state: &Shared) {
@@ -492,10 +555,11 @@ fn with_state(f: impl FnOnce(&Shared)) {
 
 /// Cambia las reglas por otras de prueba.
 #[cfg(feature = "shots")]
-pub fn use_rules(rules: Vec<Category>) {
+pub fn use_rules(source: impl Fn() -> Vec<Category> + Send + Sync + 'static) {
     with_state(|s| {
         let mut s = s.borrow_mut();
-        s.rules = rules;
+        s.rules = source();
+        s.scans.source = Arc::new(source);
         s.show_rules();
     });
 }
@@ -544,7 +608,8 @@ pub fn build(home: PathBuf) -> Result<MainWindow, slint::PlatformError> {
     let ui = MainWindow::new()?;
     let mut s = State {
         ui: ui.as_weak(), home, lang: if sys::speaks_spanish() { Lang::Es } else { Lang::En }, dark: true,
-        apps: Vec::new(), icons: Vec::new(), loaded: false, loading: false, rules: clean::catalogue(), scanned: false, note: None,
+        apps: Vec::new(), icons: Vec::new(), loaded: false, loading: false, rules: clean::catalogue(), note: None,
+        scans: Scans { source: Arc::new(clean::catalogue), turn: 0, stop: Default::default(), started: std::time::Instant::now(), done_at: None, stopped: false },
         pending: None, uninstaller: Default::default(), opened_programs: false, startup: Default::default(), privacy: Default::default(), looks: Default::default(), shop: Default::default(), updates: Default::default(), perf: Default::default(),
     };
     for line in s.lines("settings.txt") {
@@ -580,8 +645,12 @@ pub fn build(home: PathBuf) -> Result<MainWindow, slint::PlatformError> {
     ui.on_stretch(|line, w, h| perf::stretch(&line, w, h).into());
     on!(on_go, |s, page| {
         let ui = s.borrow().ui();
+        // Pulsar otra vez «Desinstalar» también vuelve a la lista.
+        if page == 3 && ui.get_page() == 3 {
+            uninstall::back(&s);
+        }
         ui.set_page(page);
-        if page == 2 && !s.borrow().scanned {
+        if page == 2 && s.borrow().scans.done_at.is_none() {
             scan(&s);
         }
         if page == 3 && !s.borrow().opened_programs {
@@ -637,6 +706,7 @@ pub fn build(home: PathBuf) -> Result<MainWindow, slint::PlatformError> {
         }
     });
     on!(on_scan, |s| scan(&s));
+    on!(on_stop_scan, |s| stop_scan(&s));
     on!(on_toggle, |s, i| { let mut s = s.borrow_mut(); if let Some(c) = s.rules.get_mut(i as usize) { c.on = !c.on; s.show_rules(); } });
     on!(on_ask_clean, |s| ask_clean(&s));
     on!(on_answer, |s, yes| {
@@ -665,11 +735,14 @@ pub fn build(home: PathBuf) -> Result<MainWindow, slint::PlatformError> {
     on!(on_left_reveal, |_s, path| { let _ = crate::leftovers::reveal(&path); });
     on!(on_left_recycle, |s| uninstall::recycle(&s));
     on!(on_left_close, |s| uninstall::close(&s));
+    on!(on_left_back, |s| uninstall::back(&s));
+    on!(on_left_resume, |s, i| uninstall::resume(&s, i));
     on!(on_switch_protection, |s, id| privacy::switch(&s, &id));
     on!(on_protect_all, |s| privacy::ask_all(&s));
     on!(on_look_tabbed, |s, i| { s.borrow().ui().set_look_tab(i); look::load(&s) });
     on!(on_choose_look, |s, id| look::choose(&s, &id));
     on!(on_restore_look, |s| look::restore(&s));
+    on!(on_windows_look, |s| look::windows(&s));
     on!(on_pick_look, |s| look::pick(&s));
     on!(on_place_wallpaper, |s, p| look::position(&s, p));
     on!(on_switch_colour, |s, id| look::colour(&s, &id));

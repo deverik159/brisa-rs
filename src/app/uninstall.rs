@@ -30,6 +30,8 @@ pub struct Uninstaller {
     turn: u32,
     left: Vec<Node>,
     left_name: String,
+    /// Revisiones que la persona dejó para después: el programa ya no está en la lista, así que no se podrían repetir.
+    waiting: Vec<(String, Vec<Node>, Vec<String>)>,
     /// Dónde quedó la copia de lo quitado de Windows, aunque haya hecho falta reintentar.
     copies: Vec<String>,
 }
@@ -76,6 +78,7 @@ impl State {
 
     pub fn show_left(&self) {
         let (ui, l, u) = (self.ui(), self.lang, &self.uninstaller);
+        put!(ui, get_left_waiting, set_left_waiting, u.waiting.iter().map(|w| w.0.as_str().into()).collect::<Vec<SharedString>>());
         if u.left.is_empty() {
             ui.set_left_title(SharedString::new());
             return;
@@ -381,6 +384,35 @@ pub fn unfold(state: &Shared, path: &str) {
 pub fn close(state: &Shared) {
     let mut s = state.borrow_mut();
     s.uninstaller.left.clear();
+    s.show_left();
+}
+
+/// Vuelve a la lista y guarda la revisión para después.
+pub fn back(state: &Shared) {
+    let mut s = state.borrow_mut();
+    if s.ui().get_removing() || s.uninstaller.left.is_empty() {
+        return;
+    }
+    let u = &mut s.uninstaller;
+    u.waiting.push((std::mem::take(&mut u.left_name), std::mem::take(&mut u.left), std::mem::take(&mut u.copies)));
+    s.show_left();
+    s.show_programs();
+}
+
+/// Retoma una revisión guardada, sin lo que se haya borrado mientras tanto.
+pub fn resume(state: &Shared, i: i32) {
+    let mut s = state.borrow_mut();
+    let i = i as usize;
+    if s.ui().get_removing() || i >= s.uninstaller.waiting.len() {
+        return;
+    }
+    let (name, mut nodes, copies) = s.uninstaller.waiting.remove(i);
+    nodes.retain(|n| leftovers::exists(&n.path));
+    if nodes.is_empty() {
+        let l = s.lang;
+        s.tell(format!("{} {name}", l.pick("Ya no quedan restos de", "Nothing is left of")), String::new(), vec![]);
+    }
+    (s.uninstaller.left_name, s.uninstaller.left, s.uninstaller.copies) = (name, nodes, copies);
     s.show_left();
 }
 

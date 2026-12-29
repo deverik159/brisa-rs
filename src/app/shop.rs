@@ -20,6 +20,8 @@ pub struct Shop {
     /// Cambia con cada tema: lo que llegue de uno anterior se descarta.
     turn: u32,
     started: bool,
+    /// Lo último que hizo la persona aquí.
+    pub note: Option<&'static str>,
 }
 
 fn explain(l: Lang, t: &Trouble) -> String {
@@ -67,7 +69,9 @@ impl State {
         let empty = rows.is_empty();
         put!(ui, get_offers, set_offers, rows);
         ui.set_shop_more(tab == 0 && (shop.next.is_some() || shop.trouble.is_some()) && !ui.get_shop_loading());
+        ui.set_shop_changed(self.can_restore(tab as usize));
         ui.set_shop_note(match &shop.trouble {
+            _ if let Some(n) = shop.note => n.into(),
             Some(t) if tab == 0 => explain(l, t).into(),
             _ if tab == 0 && empty && ui.get_shop_loading() => l.pick("Buscando fotos en Wikimedia Commons…", "Looking for photos on Wikimedia Commons…").into(),
             _ if tab == 0 => l.pick("Fotos destacadas de Wikimedia Commons, gratis y con licencia abierta.", "Featured photos from Wikimedia Commons, free and openly licensed.").into(),
@@ -79,6 +83,8 @@ impl State {
 pub fn load(state: &Shared) {
     let first = {
         let mut s = state.borrow_mut();
+        look::prepare(&mut s);
+        s.shop.note = None;
         let first = !std::mem::replace(&mut s.shop.started, true);
         if first {
             s.shop.packs = store::packs().into_iter().map(Arc::new).collect();
@@ -95,7 +101,8 @@ pub fn load(state: &Shared) {
 
 pub fn tab(state: &Shared, tab: i32) {
     let empty = {
-        let s = state.borrow();
+        let mut s = state.borrow_mut();
+        s.shop.note = None;
         s.ui().set_shop_tab(tab);
         s.show_shop();
         tab == 0 && s.shop.photos.is_empty() && !s.ui().get_shop_loading()
@@ -109,6 +116,7 @@ pub fn topic(state: &Shared, i: i32) {
     {
         let mut s = state.borrow_mut();
         s.ui().set_shop_topic(i);
+        s.shop.note = None;
         s.shop.photos.clear();
         s.shop.next = None;
         s.shop.turn += 1;
@@ -175,9 +183,6 @@ pub fn act(state: &Shared, id: &str) {
     };
     if let Some(id) = ready {
         look::wear_new(state, kind, id);
-        let s = state.borrow();
-        let l = s.lang;
-        s.ui().set_shop_note(l.pick("Hecho. Para volver a lo que tenías, ve a Personalizar.", "Done. To go back to what you had, go to Personalise.").into());
         return;
     }
     let id = id.to_string();

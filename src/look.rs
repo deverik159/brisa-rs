@@ -4,7 +4,7 @@ use crate::{
     art::{self, Rgb},
     desktop::{self, failure},
     launch::{self, Icon as Pixels},
-    originals::{Hive, Originals, Spot, hex, sandbox, spot, unhex},
+    originals::{ABSENT, Hive, Originals, Spot, hex, sandbox, spot, unhex},
     store, sys,
     text::fold,
 };
@@ -91,11 +91,22 @@ fn restore_area(store: &mut Originals, area: &str) -> Result<()> {
     }
     Ok(())
 }
+/// Olvida lo guardado que coincide con lo que hay: no queda nada que recuperar.
+fn settle(store: &mut Originals, area: &str) -> Result<()> {
+    for key in store.keys(&format!("{area}|")) {
+        let p: Vec<&str> = key.splitn(4, '|').collect();
+        let now = spot(if p[1] == "cu" { Hive::User } else { Hive::Machine }, p[2], p[3]).capture()?;
+        if store.get(&key) == Some(now.as_str()) {
+            store.forget(&key)?;
+        }
+    }
+    Ok(())
+}
 pub fn changed(store: &Originals, kind: Kind) -> bool {
     let areas: &[&str] = match kind {
         Kind::Wallpaper => &["wallpaper"],
         Kind::Cursors => &["cursors"],
-        Kind::Icons => &["icons", "pc", "folders", "shortcuts"],
+        Kind::Icons => &["icons", "pc", "folders", "shortcuts", "earlier"],
     };
     areas.iter().any(|a| !store.keys(&format!("{a}|")).is_empty())
 }
@@ -271,6 +282,23 @@ pub fn restore_cursors(store: &mut Originals) -> Result<()> {
     r
 }
 
+/// Los punteros con los que viene Windows, haya lo que haya ahora. Lo que tenía la persona se puede seguir recuperando.
+pub fn windows_cursors(store: &mut Originals) -> Result<()> {
+    let factory = windows_registry::LOCAL_MACHINE.open(r"SOFTWARE\Microsoft\Windows\CurrentVersion\Control Panel\Cursors\Default").ok();
+    let normal = complete(Map::new());
+    let get = |n: &str| factory.as_ref().and_then(|k| k.get_string(n).ok());
+    for role in ROLES {
+        let file = get(role).unwrap_or_else(|| normal.get(role).cloned().unwrap_or_default());
+        write(store, "cursors", &spot(Hive::User, CURSOR_KEY, role), |s| s.set_path(&file))?;
+    }
+    write(store, "cursors", &spot(Hive::User, CURSOR_KEY, ""), |s| s.set_text(&get("").unwrap_or_else(|| "Windows Default".into())))?;
+    // 2: una combinación del sistema.
+    write(store, "cursors", &spot(Hive::User, CURSOR_KEY, "Scheme Source"), |s| s.set_number(2))?;
+    settle(store, "cursors")?;
+    desktop::reload_cursors();
+    Ok(())
+}
+
 /// Copia un juego descargado, para que siga funcionando aunque se borre la descarga.
 /// Su `.inf` solo se lee como texto; nunca se ejecuta.
 pub fn import_cursors(home: &Path, folder: &Path) -> Result<String> {
@@ -318,6 +346,20 @@ const BIN: &str = "{645FF040-5081-101B-9F08-00AA002F954E}";
 const SYSTEM_ICONS: [(&str, &str); 3] = [
     ("Equipo", "{20D04FE0-3AEA-1069-A2D8-08002B30309D}"), ("Usuario", "{59031a47-3f72-44a7-89c5-5595fe6b30ee}"), ("Red", "{F02C1A0D-BE21-4350-88B0-7367FC96EF3C}"),
 ];
+/// Las carpetas personales en el panel izquierdo del Explorador: ahí Windows no mira su `desktop.ini`, sino estas clases.
+/// Casi todas tienen dos, la de este equipo y la que puede seguir a la cuenta.
+const PANEL: &str = r"Software\Classes\CLSID";
+const PANEL_ICONS: [(&str, &str); 11] = [
+    ("Escritorio", "{B4BFCC3A-DB2C-424C-B029-7FE99A87C641}"),
+    ("Descargas", "{088E3905-0323-4B02-9826-5D99428E115F}"), ("Descargas", "{374DE290-123F-4565-9164-39C4925E467B}"),
+    ("Documentos", "{D3162B92-9365-467A-956B-92703ACA08AF}"), ("Documentos", "{A8CDFF1C-4878-43BE-B5FD-F8091C1C60D0}"),
+    ("Imagenes", "{24AD3AD4-A569-4530-98E1-AB02F9417AA8}"), ("Imagenes", "{3ADD1653-EB32-4CB0-BBD7-DFA0ABB5ACCA}"),
+    ("Musica", "{3DFDF296-DBEC-4FB4-81D1-6A3438BCF4DE}"), ("Musica", "{1CF1260C-4DD0-4EBB-811F-33C572699FDE}"),
+    ("Videos", "{F86FA3AB-70D2-4FC7-9C99-FCBF05467F3A}"), ("Videos", "{A0953C92-50DC-43BF-BE83-3742FED03C9C}"),
+];
+fn panel_icon(class: &str) -> Spot {
+    spot(Hive::User, format!(r"{PANEL}\{class}\DefaultIcon"), "")
+}
 
 fn icon_role(name: &str) -> Option<&'static str> {
     let n = norm(name);
@@ -340,9 +382,8 @@ fn icon_look(id: String, name: (String, String), files: Map, tint: Option<(Rgb, 
 }
 
 pub fn icons(home: &Path, mut each: impl FnMut(Look)) {
-    const DRAWN: [(&str, Two, u32, u32); 6] = [
-        ("cobre", ("Cobre", "Copper"), 0xf0a070, 0xa8481a), ("menta", ("Menta", "Mint"), 0x3ccb9a, 0x0b7f5c), ("oceano", ("Océano", "Ocean"), 0x58a9f5, 0x1b57a8),
-        ("violeta", ("Violeta", "Violet"), 0xa58bfa, 0x5b3cc4), ("coral", ("Coral", "Coral"), 0xff9478, 0xc8452b), ("grafito", ("Grafito", "Graphite"), 0x8a959e, 0x4a545c),
+    const DRAWN: [(&str, Two, u32, u32); 2] = [
+        ("menta", ("Menta", "Mint"), 0x3ccb9a, 0x0b7f5c), ("grafito", ("Grafito", "Graphite"), 0x8a959e, 0x4a545c),
     ];
     for (id, name, a, b) in DRAWN {
         let tint = (rgb(a), rgb(b));
@@ -408,7 +449,12 @@ pub fn set_icons(home: &Path, store: &mut Originals, look: &Look, scope: Scope) 
     if scope.folders {
         for (role, dir) in my_folders(home) {
             if let Some(icon) = get(role).or(get("Carpeta")) && dir.is_dir() {
-                set_folder(store, &dir, icon)?;
+                set_folder(store, &dir, &value(icon))?;
+            }
+        }
+        for (role, class) in PANEL_ICONS {
+            if let Some(icon) = get(role).or(get("Carpeta")) {
+                write(store, "icons", &panel_icon(class), |s| s.set_path(&value(icon)))?;
             }
         }
     }
@@ -428,7 +474,7 @@ pub fn set_icons(home: &Path, store: &mut Originals, look: &Look, scope: Scope) 
             }
         }
     }
-    desktop::refresh_icons();
+    desktop::refresh_icons(home);
     Ok(denied)
 }
 
@@ -506,9 +552,20 @@ fn set_shortcuts(home: &Path, store: &mut Originals, look: &Look, tint: (Rgb, Rg
     Ok(denied)
 }
 
+/// Los iconos que comparten todos los usuarios. Se enseña con su nombre en cada idioma.
+pub const SHARED: &str = "*";
+
 /// Devuelve lo que no se pudo recuperar sin ser administrador.
 pub fn restore_icons(home: &Path, store: &mut Originals) -> Result<Vec<String>> {
     let _com = sys::Com::new();
+    let mut failed = restore_own_icons(home, store)?;
+    restore_shared_icons(store, &mut failed)?;
+    desktop::refresh_icons(home);
+    Ok(failed)
+}
+
+/// Lo que es de esta cuenta y sus accesos directos.
+fn restore_own_icons(home: &Path, store: &mut Originals) -> Result<Vec<String>> {
     let mut failed = Vec::new();
     restore_area(store, "icons")?;
     for key in store.keys("folders|") {
@@ -534,10 +591,141 @@ pub fn restore_icons(home: &Path, store: &mut Originals) -> Result<Vec<String>> 
             Err(_) => failed.push(f.display().to_string()),
         }
     }
-    if !store.keys("pc|").is_empty() && restore_area(store, "pc").is_err() {
-        failed.push(r"HKEY_LOCAL_MACHINE\…\Explorer".into());
+    Ok(failed)
+}
+
+/// Lo de todos los usuarios y lo que venía de la primera Brisa.
+fn restore_shared_icons(store: &mut Originals, failed: &mut Vec<String>) -> Result<()> {
+    for key in store.keys("earlier|") {
+        let f = Path::new(&key["earlier|".len()..]);
+        // Solo si sigue tal como lo dejó Brisa.
+        let (sum, bytes) = store.get(&key).and_then(|v| v.split_once(':')).unwrap_or_default();
+        let result = match (fs::read(f), unhex(bytes)) {
+            (Ok(now), Some(bytes)) if hex(&store::sha256(&now)) == sum => fs::write(f, bytes),
+            _ => Ok(()),
+        };
+        match result {
+            Ok(()) => store.forget(&key)?,
+            Err(_) => failed.push(f.display().to_string()),
+        }
     }
-    desktop::refresh_icons();
+    if !store.keys("pc|").is_empty() && restore_area(store, "pc").is_err() {
+        failed.push(SHARED.into());
+    }
+    Ok(())
+}
+
+/// Los iconos de Windows que lleva cada carpeta personal, por su número en `imageres.dll`.
+const FOLDER_ICONS: [(&str, i32); 6] = [("Escritorio", -183), ("Documentos", -112), ("Descargas", -184), ("Imagenes", -113), ("Musica", -108), ("Videos", -189)];
+
+/// Si la carpeta lleva un icono que no es de Windows.
+fn has_foreign_icon(dir: &Path) -> bool {
+    let bytes = fs::read(dir.join("desktop.ini")).unwrap_or_default();
+    let text = if bytes.starts_with(&[0xff, 0xfe]) {
+        String::from_utf16_lossy(&bytes[2..].as_chunks().0.iter().map(|c| u16::from_le_bytes(*c)).collect::<Vec<_>>())
+    } else {
+        String::from_utf8_lossy(&bytes).into()
+    };
+    text.to_lowercase().lines().filter_map(|l| l.split_once('=')).any(|(k, v)| ["iconresource", "iconfile"].contains(&k.trim()) && !v.trim().is_empty() && !v.contains(r"\system32\"))
+}
+
+/// La carpeta de la primera Brisa, la que no es de Rust.
+fn earlier_home(home: &Path) -> PathBuf {
+    if sandbox::prefix().is_some() { home.join("anterior") } else { sys::folders().local.join("Brisa") }
+}
+
+fn base64(text: &str) -> Option<Vec<u8>> {
+    let (mut out, mut bits, mut n) = (Vec::new(), 0u32, 0);
+    for c in text.trim_end_matches('=').bytes() {
+        let v = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/".iter().position(|b| *b == c)?;
+        bits = bits << 6 | v as u32;
+        n += 6;
+        if n >= 8 {
+            n -= 8;
+            out.push((bits >> n) as u8);
+        }
+    }
+    Some(out)
+}
+
+/// Quita de los accesos directos los iconos que les puso la primera Brisa. Ella guardó cómo eran: se lee, sin cambiarlo.
+/// Si no lo guardó, vuelven a llevar el icono de su programa.
+fn undo_earlier(home: &Path, store: &mut Originals, failed: &mut Vec<String>) -> Result<()> {
+    let old = earlier_home(home);
+    let mark = format!(r"{}\", old.display()).to_lowercase();
+    let saved = fs::read_to_string(old.join("valores-originales.txt")).unwrap_or_default();
+    let saved: BTreeMap<String, &str> = saved.lines().filter_map(|l| l.strip_prefix("look|atajos|")?.split_once('\t')).map(|(f, v)| (f.to_lowercase(), v)).collect();
+    for f in shortcut_dirs(home).iter().flat_map(|d| files(d, &["lnk", "url"])) {
+        if !desktop::shortcut_icon(&f).is_ok_and(|i| i.to_lowercase().starts_with(&mark)) {
+            continue;
+        }
+        let key = format!("earlier|{}", f.display());
+        let before = saved.get(&f.to_string_lossy().to_lowercase()).and_then(|v| base64(&v.replace("%2B", "+").replace("%2F", "/").replace("%3D", "=")));
+        let now = hex(&fs::read(&f)?);
+        store.set(&key, format!(":{now}"))?;
+        let done = match before {
+            Some(bytes) if !bytes.is_empty() => fs::write(&f, bytes).map_err(Into::into),
+            _ => desktop::clear_shortcut_icon(&f),
+        };
+        if done.is_ok() {
+            store.set(&key, format!("{}:{now}", hex(&store::sha256(&fs::read(&f)?))))?;
+        } else {
+            store.forget(&key)?;
+            failed.push(f.display().to_string());
+        }
+    }
+    Ok(())
+}
+
+/// Los iconos con los que viene Windows: primero deshace lo que cambió Brisa y luego pone los de fábrica en el escritorio y
+/// en las carpetas personales. Devuelve lo que no se pudo recuperar sin ser administrador.
+pub fn windows_icons(home: &Path, store: &mut Originals) -> Result<Vec<String>> {
+    let _com = sys::Com::new();
+    let mut failed = restore_own_icons(home, store)?;
+    let factory = |class: &str, name: &str, id: i32| {
+        windows_registry::LOCAL_MACHINE.open(format!(r"SOFTWARE\Classes\CLSID\{class}\DefaultIcon")).and_then(|k| k.get_string(name)).unwrap_or_else(|_| format!(r"%SystemRoot%\System32\imageres.dll,{id}"))
+    };
+    for ((_, class), id) in SYSTEM_ICONS.into_iter().zip([-109, -123, -25]) {
+        write(store, "icons", &spot(Hive::User, format!(r"{CLASSES}\{class}\DefaultIcon"), ""), |s| s.set_path(&factory(class, "", id)))?;
+    }
+    let (empty, full) = (factory(BIN, "empty", -55), factory(BIN, "full", -54));
+    let now = if sys::recycle_bin().1 > 0 { &full } else { &empty };
+    for (name, icon) in [("empty", &empty), ("full", &full), ("", now)] {
+        write(store, "icons", &spot(Hive::User, format!(r"{CLASSES}\{BIN}\DefaultIcon"), name), |s| s.set_path(icon))?;
+    }
+    // Los del panel solo existen en la cuenta si alguien los cambió.
+    for (_, class) in PANEL_ICONS {
+        let s = panel_icon(class);
+        if s.capture()? != ABSENT {
+            write(store, "icons", &s, |s| s.restore(ABSENT))?;
+        }
+    }
+    settle(store, "icons")?;
+    // Lo que puso otro programa, u otra Brisa, para todas las carpetas y discos.
+    let shared = ["3", "4"].map(|n| spot(Hive::Machine, format!(r"{EXPLORER}\Shell Icons"), n)).into_iter()
+        .chain(sys::disks().into_iter().map(|d| spot(Hive::Machine, format!(r"{EXPLORER}\DriveIcons\{}\DefaultIcon", d.letter), "")));
+    for s in shared {
+        let key = format!("pc|lm|{}|{}", s.path, s.name);
+        let kept = store.has(&key);
+        // Aunque no haya icono puede quedar su clave vacía, que Windows enseña como una hoja en blanco.
+        let done = if s.capture()? == ABSENT { s.restore(ABSENT) } else { write(store, "pc", &s, |s| s.restore(ABSENT)) };
+        if done.is_err() {
+            // Sin permiso no cambió, así que la copia recién hecha sobra.
+            if !kept {
+                store.forget(&key)?;
+            }
+            if !failed.iter().any(|f| f == SHARED) {
+                failed.push(SHARED.into());
+            }
+        }
+    }
+    for (role, dir) in my_folders(home) {
+        if let Some((_, id)) = FOLDER_ICONS.iter().find(|f| f.0 == role) && has_foreign_icon(&dir) {
+            set_folder(store, &dir, &format!(r"%SystemRoot%\System32\imageres.dll,{id}"))?;
+        }
+    }
+    undo_earlier(home, store, &mut failed)?;
+    desktop::refresh_icons(home);
     Ok(failed)
 }
 
@@ -611,6 +799,25 @@ mod tests {
         assert_eq!(ROLES.iter().chain(&["", "Scheme Source"]).map(|r| spot(Hive::User, CURSOR_KEY, r).capture().unwrap()).collect::<Vec<_>>(), before);
         assert!(!changed(&o, Kind::Cursors));
 
+        // Con otros punteros puestos antes de Brisa, «los de Windows» no son «los míos».
+        spot(Hive::User, CURSOR_KEY, "Arrow").set_path(r"C:\otros\flecha.cur").unwrap();
+        let mine = spot(Hive::User, CURSOR_KEY, "Arrow").capture().unwrap();
+        set_cursors(&mut o, &all[1]).unwrap();
+        windows_cursors(&mut o).unwrap();
+        for (role, file) in [("Arrow", "aero_arrow.cur"), ("Hand", "aero_link.cur"), ("Wait", "aero_busy.ani")] {
+            assert!(spot(Hive::User, CURSOR_KEY, role).text().unwrap().to_lowercase().ends_with(file), "{role}");
+        }
+        assert_eq!(spot(Hive::User, CURSOR_KEY, "IBeam").text().as_deref(), Some(""));
+        assert_eq!(spot(Hive::User, CURSOR_KEY, "Scheme Source").number().unwrap(), Some(2));
+        assert!(changed(&o, Kind::Cursors));
+        restore_cursors(&mut o).unwrap();
+        assert_eq!(spot(Hive::User, CURSOR_KEY, "Arrow").capture().unwrap(), mine);
+        // Si ya estaban los de Windows, no hay nada que recuperar.
+        windows_cursors(&mut o).unwrap();
+        o.keys("cursors|").iter().for_each(|k| o.forget(k).unwrap());
+        windows_cursors(&mut o).unwrap();
+        assert!(!changed(&o, Kind::Cursors));
+
         // Un juego descargado, con un .inf que intenta salirse de su carpeta.
         let down = home.join("Descarga").join("Mi juego");
         fs::create_dir_all(&down).unwrap();
@@ -648,14 +855,18 @@ mod tests {
 
         let mut all = Vec::new();
         icons(&home, |l| all.push(l));
-        assert!(all.len() == 6 && all.iter().all(|l| l.previews.len() == 3 && l.files.len() == 13));
+        assert!(all.len() == 2 && all.iter().all(|l| l.previews.len() == 3 && l.files.len() == 13));
         let everything = Scope { folders: true, shortcuts: true, pc: true };
         assert_eq!(set_icons(&home, &mut o, &all[0], everything).unwrap(), 0);
-        assert_eq!(set_icons(&home, &mut o, &all[2], everything).unwrap(), 0);
+        assert_eq!(set_icons(&home, &mut o, &all[1], everything).unwrap(), 0);
         let text = |f: PathBuf| { let b = fs::read(f).unwrap(); if b.starts_with(&[0xff, 0xfe]) { String::from_utf16_lossy(&b[2..].chunks(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect::<Vec<_>>()) } else { String::from_utf8_lossy(&b).into() } };
         let now = text(music.join("desktop.ini"));
-        assert!(now.contains(r"icons\oceano\Musica.ico,0") && now.contains("InfoTip=ñ") && now.contains("LocalizedResourceName") && !now.contains("viejo"), "{now}");
-        assert!(text(desk.join("desktop.ini")).contains(r"oceano\Escritorio.ico,0"));
+        assert!(now.contains(r"icons\grafito\Musica.ico,0") && now.contains("InfoTip=ñ") && now.contains("LocalizedResourceName") && !now.contains("viejo"), "{now}");
+        assert!(text(desk.join("desktop.ini")).contains(r"grafito\Escritorio.ico,0"));
+        for (role, class) in PANEL_ICONS {
+            assert!(panel_icon(class).text().unwrap().ends_with(&format!(r"grafito\{role}.ico,0")), "{role}");
+        }
+        let none_in_panel = || PANEL_ICONS.iter().all(|(_, c)| panel_icon(c).capture().unwrap() == ABSENT);
         assert!(ours(&home, &desk.join("web.url")).unwrap() && ours(&home, &desk.join("programa.lnk")).unwrap());
         assert_eq!(sys::shortcut_target(&desk.join("programa.lnk").to_string_lossy()).unwrap().to_lowercase(), sys::folders().system32.join("notepad.exe").to_string_lossy().to_lowercase());
         assert!(text(desk.join("web.url")).contains("URL=https://example.com/"));
@@ -668,7 +879,52 @@ mod tests {
         assert_eq!(fs::read(desk.join("programa.lnk")).unwrap(), lnk);
         assert_eq!(fs::metadata(&music).unwrap().file_attributes() & 1, 0);
         assert_eq!(spot(Hive::User, format!(r"{CLASSES}\{BIN}\DefaultIcon"), "full").capture().unwrap(), "absent");
-        assert!(!changed(&o, Kind::Icons));
+        assert!(none_in_panel() && !changed(&o, Kind::Icons));
+
+        // Con iconos ajenos puestos antes de Brisa: los de Windows en su sitio, y los ajenos se pueden recuperar.
+        let every = spot(Hive::Machine, format!(r"{EXPLORER}\Shell Icons"), "3");
+        every.set_text(r"C:\otros\carpeta.ico,0").unwrap();
+        let computer = spot(Hive::User, format!(r"{CLASSES}\{}\DefaultIcon", SYSTEM_ICONS[0].1), "");
+        computer.set_path(r"C:\otros\equipo.ico,0").unwrap();
+        let videos = panel_icon(PANEL_ICONS[9].1);
+        videos.set_path(r"C:\otros\videos.ico,0").unwrap();
+        set_icons(&home, &mut o, &all[0], everything).unwrap();
+        assert!(windows_icons(&home, &mut o).unwrap().is_empty());
+        assert!(computer.text().unwrap().to_lowercase().ends_with("imageres.dll,-109"));
+        assert_eq!(every.capture().unwrap(), ABSENT);
+        assert!(none_in_panel());
+        assert!(spot(Hive::User, format!(r"{CLASSES}\{BIN}\DefaultIcon"), "full").text().unwrap().ends_with("imageres.dll,-54"));
+        let now = text(music.join("desktop.ini"));
+        assert!(now.contains("imageres.dll,-108") && now.contains("InfoTip=ñ") && !now.contains("viejo"), "{now}");
+        assert!(!desk.join("desktop.ini").exists());
+        assert_eq!(fs::read(desk.join("programa.lnk")).unwrap(), lnk);
+        assert!(changed(&o, Kind::Icons));
+        assert!(restore_icons(&home, &mut o).unwrap().is_empty());
+        assert_eq!(computer.text().as_deref(), Some(r"C:\otros\equipo.ico,0"));
+        assert_eq!(every.text().as_deref(), Some(r"C:\otros\carpeta.ico,0"));
+        assert_eq!(videos.text().as_deref(), Some(r"C:\otros\videos.ico,0"));
+        assert_eq!(fs::read(music.join("desktop.ini")).unwrap(), ini);
+
+        // Accesos directos con iconos de la primera Brisa: uno con su copia y otro sin ella.
+        let earlier = earlier_home(&home);
+        fs::create_dir_all(&earlier).unwrap();
+        let tile = earlier.join("a.ico").to_string_lossy().to_string();
+        let (web, app) = (desk.join("web.url"), desk.join("programa.lnk"));
+        desktop::set_shortcut_icon(&web, &tile).unwrap();
+        desktop::set_shortcut_icon(&app, &tile).unwrap();
+        let tiled = [fs::read(&web).unwrap(), fs::read(&app).unwrap()];
+        // Lo mismo que `url`, tal como lo guarda ella.
+        let copy = "W0ludGVybmV0U2hvcnRjdXRdDQpVUkw9aHR0cHM6Ly9leGFtcGxlLmNvbS8NCkljb25GaWxlPUM6XFdpbmRvd3NcZXhwbG9yZXIuZXhlDQpJY29uSW5kZXg9MA0KW090cmFdDQphPTENCg%3D%3D";
+        fs::write(earlier.join("valores-originales.txt"), format!("reg|x|y\tabsent\r\nlook|atajos|{}\t{copy}\r\n", web.display())).unwrap();
+        assert!(windows_icons(&home, &mut o).unwrap().is_empty());
+        assert_eq!(fs::read(&web).unwrap(), url);
+        assert_eq!(desktop::shortcut_icon(&app).unwrap(), "");
+        assert_eq!(sys::shortcut_target(&app.to_string_lossy()).unwrap().to_lowercase(), sys::folders().system32.join("notepad.exe").to_string_lossy().to_lowercase());
+        // Pulsarlo otra vez no cambia nada, y «Recuperar lo mío» los devuelve.
+        assert!(windows_icons(&home, &mut o).unwrap().is_empty());
+        assert_eq!(fs::read(&web).unwrap(), url);
+        assert!(restore_icons(&home, &mut o).unwrap().is_empty());
+        assert_eq!([fs::read(&web).unwrap(), fs::read(&app).unwrap()], tiled);
         fs::remove_dir_all(home).unwrap();
     }
 

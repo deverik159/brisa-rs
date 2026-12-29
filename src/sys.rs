@@ -1,23 +1,23 @@
 //! Lo que se le pregunta o se le pide a Windows.
 
-use std::{collections::{HashMap, HashSet}, path::PathBuf, sync::OnceLock, time::{Duration, Instant}};
+use std::{collections::{HashMap, HashSet}, path::{Path, PathBuf}, sync::OnceLock, time::{Duration, Instant}};
 use windows::{
     Win32::{
         Foundation::{CloseHandle, HANDLE, HLOCAL, HWND, LocalFree, PROPERTYKEY, WAIT_TIMEOUT},
         Globalization::GetUserDefaultUILanguage,
         Graphics::Dwm::{DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute},
-        Security::{Authorization::ConvertSidToStringSidW, GetTokenInformation, TOKEN_QUERY, TOKEN_USER, TokenUser},
+        Security::{Authorization::ConvertSidToStringSidW, DuplicateTokenEx, GetTokenInformation, SecurityImpersonation, TOKEN_ALL_ACCESS, TOKEN_ASSIGN_PRIMARY, TOKEN_DUPLICATE, TOKEN_ELEVATION, TOKEN_QUERY, TOKEN_USER, TokenElevation, TokenPrimary, TokenUser},
         Storage::FileSystem::{GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives, GetLongPathNameW},
         System::{
             Com::{CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, IPersistFile, STGM_READ},
             Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS},
             RemoteDesktop::ProcessIdToSessionId,
             Services::*,
-            Threading::{GetCurrentProcess, GetExitCodeProcess, GetProcessId, INFINITE, OpenProcessToken, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW, WaitForSingleObject},
+            Threading::{CreateProcessWithTokenW, GetCurrentProcess, GetExitCodeProcess, GetProcessId, INFINITE, LOGON_WITH_PROFILE, OpenProcessToken, OpenProcess, PROCESS_CREATION_FLAGS, PROCESS_INFORMATION, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW, STARTUPINFOW, WaitForSingleObject},
         },
         UI::{
             Shell::*,
-            WindowsAndMessaging::{SPI_GETCLIENTAREAANIMATION, SW_SHOWNORMAL, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW},
+            WindowsAndMessaging::{GetWindowThreadProcessId, SPI_GETCLIENTAREAANIMATION, SW_SHOWNORMAL, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW},
         },
     },
     core::{GUID, HRESULT, HSTRING, Interface, PCWSTR, PWSTR, Result, w},
@@ -337,10 +337,61 @@ pub fn file_details(path: &str) -> (String, String) {
     (get(&DESCRIPTION), get(&COMPANY))
 }
 
+/// La hora del reloj, como `9:05`.
+pub fn clock() -> String {
+    let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    format!("{}:{:02}", t.wHour, t.wMinute)
+}
+
 /// La hora como la guarda Windows: décimas de microsegundo desde 1601.
 pub fn file_time_now() -> u64 {
     let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
     116_444_736_000_000_000 + (since.as_nanos() / 100) as u64
+}
+
+/// Los permisos normales de quien usa el equipo, tomados de un programa suyo que ya estaba abierto.
+pub struct Person(HANDLE);
+impl Person {
+    /// Solo hace falta si Brisa es administrador, y solo sirve si ese programa no lo es.
+    pub fn of_window(window: HWND) -> Option<Self> {
+        if !is_admin() || window.is_invalid() {
+            return None;
+        }
+        unsafe {
+            let mut id = 0;
+            GetWindowThreadProcessId(window, Some(&mut id));
+            let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, id).ok()?;
+            let mut token = HANDLE::default();
+            let opened = OpenProcessToken(process, TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY, &mut token);
+            let _ = CloseHandle(process);
+            opened.ok()?;
+            let (mut high, mut n, mut copy) = (TOKEN_ELEVATION::default(), 0, HANDLE::default());
+            let read = GetTokenInformation(token, TokenElevation, Some(&raw mut high as _), size_of::<TOKEN_ELEVATION>() as u32, &mut n);
+            let copied = DuplicateTokenEx(token, TOKEN_ALL_ACCESS, None, SecurityImpersonation, TokenPrimary, &mut copy);
+            let _ = CloseHandle(token);
+            copied.ok()?;
+            let person = Self(copy);
+            (read.is_ok() && high.TokenIsElevated == 0).then_some(person)
+        }
+    }
+    pub fn open(&self, program: &Path) -> Result<()> {
+        self.start(program, PROCESS_CREATION_FLAGS(0)).map(drop)
+    }
+    fn start(&self, program: &Path, how: PROCESS_CREATION_FLAGS) -> Result<Process> {
+        let mut screen: Vec<u16> = r"winsta0\default".encode_utf16().chain([0]).collect();
+        let start = STARTUPINFOW { cb: size_of::<STARTUPINFOW>() as u32, lpDesktop: PWSTR(screen.as_mut_ptr()), ..Default::default() };
+        let mut made = PROCESS_INFORMATION::default();
+        unsafe {
+            CreateProcessWithTokenW(self.0, LOGON_WITH_PROFILE, &HSTRING::from(program), None, how, None, None, &start, &mut made)?;
+            let _ = CloseHandle(made.hThread);
+        }
+        Ok(Process(made.hProcess))
+    }
+}
+impl Drop for Person {
+    fn drop(&mut self) {
+        let _ = unsafe { CloseHandle(self.0) };
+    }
 }
 
 /// Un programa que abrió Brisa.
@@ -484,5 +535,25 @@ mod tests {
         assert!(!f.look(&[p(14, 13, "msedge.exe"), p(15, 14, "hijo.exe")]), "la encuesta en el navegador no cuenta");
         assert!(!f.look(&[p(12, 500, "otro.exe")]), "un número reutilizado no cuenta");
         assert!(!Family::new().is_open());
+    }
+
+    /// Como administrador, lo que se abre así no lo es. Sin escritorio, o sin ser administrador, no hay nada que mirar.
+    #[test]
+    fn opens_with_normal_rights() {
+        use windows::Win32::System::Threading::{CREATE_NO_WINDOW, CREATE_SUSPENDED, TerminateProcess};
+        let Some(person) = Person::of_window(unsafe { windows::Win32::UI::WindowsAndMessaging::GetShellWindow() }) else {
+            println!("sin nada que mirar");
+            return;
+        };
+        // Parado antes de empezar: no llega a ejecutar nada.
+        let p = person.start(&folders().system32.join("where.exe"), CREATE_SUSPENDED | CREATE_NO_WINDOW).unwrap();
+        unsafe {
+            let (mut token, mut high, mut n) = (HANDLE::default(), TOKEN_ELEVATION { TokenIsElevated: 9 }, 0);
+            let read = OpenProcessToken(p.0, TOKEN_QUERY, &mut token).and_then(|()| GetTokenInformation(token, TokenElevation, Some(&raw mut high as _), size_of::<TOKEN_ELEVATION>() as u32, &mut n));
+            let _ = CloseHandle(token);
+            TerminateProcess(p.0, 0).unwrap();
+            read.unwrap();
+            assert_eq!(high.TokenIsElevated, 0);
+        }
     }
 }

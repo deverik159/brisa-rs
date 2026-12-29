@@ -245,10 +245,15 @@ fn render(factory: &IShellItemImageFactory, size: i32) -> Option<Icon> {
         }
         let pixels = out.make_mut_slice();
         let opaque = pixels.iter().all(|p| p.a == 0);
+        // Según el icono, Windows da los colores premultiplicados o no. Si alguno pasa de su opacidad, no lo están.
+        let straight = !opaque && pixels.iter().any(|p| p.r.max(p.g).max(p.b) > p.a);
         for p in pixels {
             std::mem::swap(&mut p.r, &mut p.b);
             if opaque {
                 p.a = 255;
+            } else if straight {
+                let by = |c: u8| (u16::from(c) * u16::from(p.a) / 255) as u8;
+                (p.r, p.g, p.b) = (by(p.r), by(p.g), by(p.b));
             }
         }
         Some(out)
@@ -269,6 +274,17 @@ pub fn open(id: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn soft_edges_keep_their_colour() {
+        let file = std::env::temp_dir().join(format!("brisa-borde-{}.ico", std::process::id()));
+        crate::art::save_vector(r##"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="#ff8000" fill-opacity="0.5"/></svg>"##, &file).unwrap();
+        let mut seen = None;
+        load_icons(vec![file.to_string_lossy().into()], |_, i| seen = i.as_slice().get(i.as_slice().len() / 2 + 10).copied());
+        std::fs::remove_file(file).unwrap();
+        let p = seen.unwrap();
+        assert!(p.a.abs_diff(128) < 3 && p.r.abs_diff(128) < 3 && p.g.abs_diff(64) < 3 && p.b == 0, "{p:?}");
+    }
 
     #[test]
     fn hides_what_is_not_a_program() {

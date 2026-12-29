@@ -146,6 +146,7 @@ fn type_of(b: &[u8]) -> Option<&'static str> {
         () if at(0, b"RIFF") && at(8, b"ACON") => Some("ani"),
         () if at(0, &[0, 0, 2, 0]) => Some("cur"),
         () if at(0, &[0, 0, 1, 0]) => Some("ico"),
+        () if b.windows(4).take(4096).any(|w| w == b"<svg") => Some("svg"),
         () => None,
     }
 }
@@ -236,6 +237,7 @@ fn prepare(pack: &Pack, dir: &Path) -> Got<()> {
         match type_of(&data) {
             Some("ico") => fs::write(to, data)?,
             Some("png") => art::save_picture(&art::picture(&data, 1024).ok_or(Trouble::Unexpected)?, &to)?,
+            Some("svg") => art::save_vector(&String::from_utf8_lossy(&data), &to)?,
             _ => return Err(Trouble::Unexpected),
         }
     }
@@ -484,7 +486,7 @@ mod tests {
             assert!(known(bad).is_none(), "{bad}");
         }
         let all = packs();
-        assert_eq!((all.len(), previews().len()), (17, 17));
+        assert_eq!((all.len(), previews().len()), (30, 30));
         assert!(all.iter().all(|p| !p.files.is_empty() && p.files.iter().all(|f| known(f.url).is_some() && f.sha.len() == 64 && f.size > 0)));
         assert_eq!(hex(&sha256(b"abc")), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
     }
@@ -557,11 +559,16 @@ mod tests {
         let home = std::env::temp_dir().join(format!("brisa-tienda-{}", std::process::id()));
         let all = packs();
         std::thread::scope(|t| {
-            for id in ["punto-negro", "fluent-3d", "carpetas-11"] {
+            for id in ["punto-negro", "fluent-3d", "estilo-11", "estilo-11-negro", "mac-azul", "mac-gris", "papirus-azul", "papirus-gris", "papirus-naranja", "papirus-violeta", "papirus-rojo", "papirus-turquesa", "papirus-negro", "tela", "fluent-azul", "elementary"] {
                 let (p, home) = (all.iter().find(|p| p.id == id).unwrap(), &home);
                 t.spawn(move || {
                     install_pack(home, p).unwrap();
-                    println!("{id}: {} archivos", fs::read_dir(pack_dir(home, id)).unwrap().count());
+                    let icons: Vec<_> = fs::read_dir(pack_dir(home, id)).unwrap().flatten().map(|e| e.path()).filter(|f| f.extension().is_some_and(|e| e == "ico")).collect();
+                    println!("{id}: {} iconos", icons.len());
+                    // Los dibujados aquí llevan los seis tamaños.
+                    if p.files[0].url.ends_with(".svg") {
+                        assert!(icons.len() == p.files.len() && icons.iter().all(|f| fs::read(f).unwrap()[4] == 6), "{id}");
+                    }
                 });
             }
             t.spawn(|| {

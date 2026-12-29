@@ -176,7 +176,7 @@ pub fn unhex(s: &str) -> Option<Vec<u8>> {
     (0..s.len()).step_by(2).map(|i| s.get(i..i + 2).and_then(|h| u8::from_str_radix(h, 16).ok())).collect()
 }
 
-const ABSENT: &str = "absent";
+pub const ABSENT: &str = "absent";
 
 impl Spot {
     fn place(&self) -> (&'static Key, String) {
@@ -231,10 +231,27 @@ impl Spot {
             && let (Ok(t), Some(bytes)) = (t.parse(), unhex(bytes)) {
                 return self.write()?.set_bytes(&self.name, kind(t), &bytes);
             }
-        if self.read(|k, n| k.get_value(n))?.is_none() {
-            return Ok(());
+        if self.read(|k, n| k.get_value(n))?.is_some() {
+            self.write()?.remove_value(&self.name)?;
         }
-        self.write()?.remove_value(&self.name)
+        self.drop_empty_icon()
+    }
+    /// Una clave `DefaultIcon` vacía no es lo mismo que ninguna: Windows enseña una hoja en blanco.
+    fn drop_empty_icon(&self) -> Result<()> {
+        let (base, path) = self.place();
+        let Some(owner) = path.strip_suffix(r"\DefaultIcon") else { return Ok(()) };
+        for path in [path.as_str(), owner] {
+            let empty = match base.options().read().access(VIEW_64).open(path) {
+                Ok(k) => k.values()?.next().is_none() && k.keys()?.next().is_none(),
+                Err(e) if missing(&e) => continue,
+                Err(e) => return Err(e),
+            };
+            if !empty {
+                break;
+            }
+            base.remove_tree(path)?;
+        }
+        Ok(())
     }
 }
 
@@ -274,6 +291,21 @@ mod tests {
             s(n).restore(&old).unwrap();
             assert_eq!(s(n).capture().unwrap(), old, "{n}");
         }
+        // El icono de un disco: al quitarlo no queda una clave vacía, pero lo de los demás no se toca.
+        let icon = |d: &str| spot(Hive::Machine, format!(r"Discos\{d}\DefaultIcon"), "");
+        let there = |path: &str| CURRENT_USER.open(format!(r"{}\Equipo\{path}", sandbox::prefix().unwrap())).is_ok();
+        icon("C").set_text("x").unwrap();
+        icon("D").set_text("x").unwrap();
+        spot(Hive::Machine, r"Discos\D\DefaultLabel", "").set_text("Juegos").unwrap();
+        icon("C").restore(ABSENT).unwrap();
+        icon("D").restore(ABSENT).unwrap();
+        icon("E").restore(ABSENT).unwrap();
+        assert!(!there(r"Discos\C") && !there(r"Discos\D\DefaultIcon") && there(r"Discos\D\DefaultLabel"));
+        // También si la clave ya estaba vacía.
+        icon("C").set_text("x").unwrap();
+        icon("C").write().unwrap().remove_value("").unwrap();
+        icon("C").restore(ABSENT).unwrap();
+        assert!(!there(r"Discos\C"));
         assert_eq!(s("texto").number().unwrap(), None);
         assert_eq!(s("texto").text().as_deref(), Some("hola"));
         assert_eq!(unhex("0g"), None);

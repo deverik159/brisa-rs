@@ -100,6 +100,8 @@ fn tour_steps(dir: &Path, h: PathBuf) -> VecDeque<Step> {
     add("minimo-inicio", 2500, Box::new(|ui| ui.invoke_go(0)));
 
     // Una limpieza de principio a fin, solo sobre archivos creados aquí.
+    let l = Rc::new(RefCell::new(None::<PathBuf>));
+    let gone = l.clone();
     let trash = dir.join("basura");
     fs::create_dir_all(trash.join("sub")).unwrap();
     fs::write(trash.join("sub").join("a.tmp"), vec![0; 3 << 20]).unwrap();
@@ -108,16 +110,59 @@ fn tour_steps(dir: &Path, h: PathBuf) -> VecDeque<Step> {
         use std::os::windows::fs::OpenOptionsExt;
         fs::OpenOptions::new().read(true).share_mode(0).open(trash.join("en-uso.tmp")).unwrap()
     })));
-    let t = trash.clone();
+    // Una segunda carpeta que aparece después, y una lectura que se puede hacer lenta.
+    let later = dir.join("basura-nueva");
+    let _ = fs::remove_dir_all(&later);
+    let slow = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (t, n, w) = (trash.clone(), later.clone(), slow.clone());
     add("", 1200, Box::new(move |ui| {
         ui.invoke_switch_language();
-        app::use_rules(vec![clean::sample(t.clone())]);
+        let (t, n, w) = (t.clone(), n.clone(), w.clone());
+        app::use_rules(move || {
+            if w.load(std::sync::atomic::Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_millis(2500));
+            }
+            let mut other = clean::sample(n.clone());
+            other.title = ("Nueva", "New");
+            [clean::sample(t.clone())].into_iter().chain(n.is_dir().then_some(other)).collect()
+        });
         ui.invoke_go(2);
         ui.invoke_scan();
     }));
     let t = trash.clone();
     add("", 300, Box::new(move |ui| {
         check(ui.get_found() == "3 MB" && t.join("sub").join("a.tmp").exists(), "mide los archivos de prueba");
+        check(ui.get_clean_note().starts_with("Analizado a las"), "dice cuándo analizó");
+        ui.invoke_toggle(0);
+        fs::create_dir_all(&later).unwrap();
+        fs::write(later.join("b.tmp"), vec![0; 2 << 20]).unwrap();
+        ui.invoke_scan();
+        ui.invoke_stop_scan();
+        check(ui.get_scanning(), "un doble clic no detiene el análisis");
+        l.borrow_mut().replace(later.clone());
+    }));
+    let v = slow.clone();
+    add("limpieza-otra-vez", 1200, Box::new(move |ui| {
+        let r: Vec<_> = ui.get_rules().iter().collect();
+        check(r.len() == 2 && r[1].status == "2 MB" && ui.get_found() == "2 MB", "al volver a analizar ve la carpeta nueva");
+        check(!r[0].on && r[1].on, "conserva lo que estaba desmarcado");
+        ui.invoke_toggle(0);
+        fs::remove_dir_all(gone.borrow_mut().take().unwrap()).unwrap();
+        v.store(true, std::sync::atomic::Ordering::Relaxed);
+        ui.invoke_scan();
+    }));
+    let v = slow.clone();
+    add("limpieza-detenida", 300, Box::new(move |ui| {
+        check(ui.get_scanning() && ui.get_busy(), "una carpeta lenta sigue analizándose");
+        ui.invoke_stop_scan();
+        check(!ui.get_scanning() && !ui.get_busy() && ui.get_clean_note().starts_with("Análisis detenido"), "se puede detener");
+        v.store(false, std::sync::atomic::Ordering::Relaxed);
+        ui.invoke_scan();
+    }));
+    add("", 2600, Box::new(|ui| check(!ui.get_busy() && ui.get_rules().row_count() == 1 && ui.get_found() == "3 MB", "y empezar otro enseguida")));
+    let t = trash.clone();
+    add("", 300, Box::new(move |ui| {
+        check(ui.get_found() == "3 MB" && ui.get_rules().row_count() == 1 && t.exists(), "lo que llega del análisis detenido se descarta");
         ui.invoke_ask_clean();
         ui.invoke_answer(false);
         ui.invoke_scan();
@@ -281,6 +326,26 @@ fn uninstall_steps(fake: &Rc<Fake>) -> VecDeque<Step> {
         f.pieces().iter().for_each(|p| ui.invoke_left_toggle(p.into()));
         check(ui.get_left_note().contains("2 piezas de Windows"), "cuenta las piezas marcadas");
     }, |_ui, _f| false);
+    step("restos-espera", 500, |ui, f| {
+        ui.invoke_left_back();
+        check(ui.get_left_title() == "" && ui.get_programs().iter().all(|p| p.id != f.id().as_str()) && !ui.get_removing(), "vuelve a la lista sin quitar nada");
+        check(ui.get_left_waiting().iter().eq([f.name.as_str()]) && f.dir.join("resto").exists(), "guarda la revisión para después");
+        ui.set_programs_query("".into());
+        ui.invoke_programs_searched();
+        let other = ui.get_programs().row_data(0).unwrap().id;
+        ui.invoke_uninstall(other);
+        check(ui.get_asking(), "deja elegir otro programa");
+        ui.invoke_answer(false);
+    }, |_ui, _f| false);
+    step("", 500, |ui, _f| {
+        ui.invoke_left_resume(0);
+        check(ui.get_left_note().contains("2 piezas de Windows") && ui.get_left_waiting().row_count() == 0, "retoma la revisión como estaba");
+        ui.invoke_go(3);
+        check(ui.get_left_title() == "" && ui.get_left_waiting().row_count() == 1, "el menú también vuelve a la lista");
+        ui.invoke_go(0);
+        ui.invoke_go(3);
+        ui.invoke_left_resume(0);
+    }, |_ui, _f| false);
     step("restos-claro", 500, |ui, _f| {
         ui.invoke_switch_theme();
         ui.invoke_switch_language();
@@ -376,10 +441,10 @@ fn look_steps(home: PathBuf) -> VecDeque<Step> {
     step("aspecto-punteros", 9000, Box::new(|ui| { check(ui.get_samples().iter().all(|s| s.images.row_count() == 3), "enseña los punteros"); ui.invoke_choose_look("drawn:menta".into()) }), quiet);
     step("", 9000, Box::new(|ui| { check(chosen(ui).as_deref() == Some("drawn:menta"), "pone unos punteros"); ui.invoke_restore_look() }), quiet);
     step("", 9000, Box::new(|ui| { check(!ui.get_look_changed(), "recupera los punteros"); ui.invoke_look_tabbed(2) }), quiet);
-    step("aspecto-iconos", 9000, Box::new(|ui| ui.invoke_choose_look("drawn:cobre".into())), quiet);
+    step("aspecto-iconos", 9000, Box::new(|ui| ui.invoke_choose_look("drawn:grafito".into())), quiet);
     let d = desk.clone();
     step("", 9000, Box::new(move |ui| {
-        check(chosen(ui).as_deref() == Some("drawn:cobre") && d.join("desktop.ini").is_file() && fs::read_to_string(d.join("web.url")).unwrap() != url, "pone unos iconos");
+        check(chosen(ui).as_deref() == Some("drawn:grafito") && d.join("desktop.ini").is_file() && fs::read_to_string(d.join("web.url")).unwrap() != url, "pone unos iconos");
         ui.invoke_restore_look();
     }), quiet);
     step("aspecto-colores", 900, Box::new(move |ui| {
@@ -399,6 +464,8 @@ fn look_steps(home: PathBuf) -> VecDeque<Step> {
 }
 
 fn shop_steps(home: PathBuf) -> VecDeque<Step> {
+    let b = Rc::new(RefCell::new(String::new()));
+    let c = b.clone();
     let mut steps: VecDeque<Step> = VecDeque::new();
     let mut step = |name, wait, act: Act, until: fn(&MainWindow) -> bool| steps.push_back((name, wait, act, Some(Box::new(until))));
     let quiet: fn(&MainWindow) -> bool = |ui| !ui.get_dressing() && ui.get_offers().iter().all(|o| !o.working);
@@ -413,6 +480,23 @@ fn shop_steps(home: PathBuf) -> VecDeque<Step> {
         check(ui.get_offers().iter().any(|o| o.id == "punto-negro" && o.installed) && home.join("store").join("punto-negro").join("Arrow.cur").is_file(), "instala un juego");
         ui.invoke_act_offer("punto-negro".into());
     }), quiet);
+    fn arrow() -> String {
+        crate::originals::spot(crate::originals::Hive::User, r"Control Panel\Cursors", "Arrow").capture().unwrap()
+    }
+    let before = arrow();
+    step("tienda-puesto", 9000, Box::new(|ui| {
+        check(ui.get_shop_changed() && ui.get_shop_note().starts_with("Hecho"), "al usarlo, deja volver atrás desde la tienda");
+        ui.invoke_windows_look();
+    }), quiet);
+    step("", 9000, Box::new(move |ui| {
+        check(arrow() != before && ui.get_shop_changed() && ui.get_shop_note().contains("originales de Windows"), "pone los punteros de Windows");
+        ui.invoke_restore_look();
+        *b.borrow_mut() = before.clone();
+    }), quiet);
+    step("", 9000, Box::new(move |ui| {
+        check(arrow() == *c.borrow() && !ui.get_shop_changed(), "recupera los punteros de antes");
+        ui.invoke_act_offer("punto-negro".into());
+    }), quiet);
     step("", 9000, Box::new(|ui| { ui.invoke_go(6); ui.invoke_look_tabbed(1) }), |ui| !ui.get_look_loading() && ui.get_samples().row_count() > 7);
     step("tienda-claro", 600, Box::new(|ui| {
         check(chosen(ui).as_deref() == Some("pack:punto-negro") && ui.get_look_changed(), "lo usa y aparece en Personalizar");
@@ -422,6 +506,23 @@ fn shop_steps(home: PathBuf) -> VecDeque<Step> {
         ui.invoke_switch_language();
         ui.window().set_size(LogicalSize::new(860.0, 580.0));
     }), |_| false);
+    // Un juego completo, dibujado aquí a partir de los SVG de su autor.
+    step("tienda-iconos", 20000, Box::new(|ui| {
+        check(ui.get_offers().row_count() == 20, "veinte juegos de iconos");
+        ui.invoke_switch_theme();
+        ui.invoke_switch_language();
+        ui.window().set_size(LogicalSize::new(1120.0, 740.0));
+        ui.invoke_act_offer("mac-azul".into());
+    }), quiet);
+    step("", 9000, Box::new(|ui| {
+        check(ui.get_offers().iter().any(|o| o.id == "mac-azul" && o.installed), "instala un juego de SVG");
+        ui.invoke_act_offer("mac-azul".into());
+    }), quiet);
+    step("tienda-iconos-puesto", 9000, Box::new(|ui| {
+        check(ui.get_shop_changed() && ui.get_shop_note().contains("como administrador"), "lo pone y dice qué falta");
+        ui.invoke_go(6);
+        ui.invoke_look_tabbed(2);
+    }), |ui| !ui.get_look_loading() && ui.get_samples().row_count() == 3);
     steps
 }
 
