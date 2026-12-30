@@ -334,7 +334,18 @@ pub fn pick(state: &Shared) {
         let Some(file) = desktop::pick_file(title, what, patterns) else { return };
         let _ = weak.upgrade_in_event_loop(move |_| with_state(|state| {
             if kind == Kind::Wallpaper {
-                change(state, move |_, o| look::use_picture(o, &file), move |state, ()| mark(state, kind, ""));
+                change(state, move |_, o| {
+                    look::use_picture(o, &file)?;
+                    let (size, screen) = (crate::art::size(std::path::Path::new(&file)), desktop::largest_screen());
+                    Ok(size.filter(|s| !crate::art::fills(*s, screen)).map(|s| (s, screen)))
+                }, move |state, small| {
+                    mark(state, kind, "");
+                    if let Some(((w, h), (sw, sh))) = small {
+                        let mut s = state.borrow_mut();
+                        s.looks.note = Some(format!("{} {w} × {h} {} {sw} × {sh}{}", l.pick("Hecho, pero se verá borrosa: la imagen mide", "Done, but it will look blurry: the picture is"), l.pick("y tu pantalla", "and your screen is"), l.pick(". Busca una más grande.", ". Look for a larger one.")));
+                        s.show_look();
+                    }
+                });
                 return;
             }
             let folder = PathBuf::from(file).parent().map(PathBuf::from).unwrap_or_default();

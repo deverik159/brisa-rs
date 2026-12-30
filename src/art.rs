@@ -105,6 +105,38 @@ pub fn png(p: &Pixels) -> Vec<u8> {
 }
 
 /// Abre una imagen PNG o JPEG, reducida si hace falta para que quepa en `max` píxeles de ancho.
+/// Cuánto mide. Solo lee la cabecera.
+pub fn size(file: &Path) -> Option<(u32, u32)> {
+    image::ImageReader::open(file).and_then(|r| r.with_guessed_format()).ok()?.into_dimensions().ok()
+}
+/// Si llena esa pantalla sin estirarse tanto que se vea pixelada.
+pub fn fills(image: (u32, u32), screen: (u32, u32)) -> bool {
+    image.0 * 3 >= screen.0 * 2 && image.1 * 3 >= screen.1 * 2
+}
+/// La misma imagen, con los píxeles justos para ese hueco: entera, o llenándolo y recortando lo que sobra.
+pub fn fit(p: &Pixels, w: u32, h: u32, cover: bool) -> Option<Pixels> {
+    let (pw, ph) = (p.width(), p.height());
+    if [pw, ph, w, h].contains(&0) || w.max(h) > 4096 {
+        return None;
+    }
+    let (x, y) = (f64::from(w) / f64::from(pw), f64::from(h) / f64::from(ph));
+    let k = if cover { x.max(y) } else { x.min(y) };
+    // La parte de la imagen que se ve, centrada.
+    let (cw, ch) = if cover { (((f64::from(w) / k).round() as u32).clamp(1, pw), ((f64::from(h) / k).round() as u32).clamp(1, ph)) } else { (pw, ph) };
+    let (w, h) = if cover { (w, h) } else { (((f64::from(pw) * k).round() as u32).max(1), ((f64::from(ph) * k).round() as u32).max(1)) };
+    if (cw, ch, w, h) == (pw, ph, pw, ph) {
+        return None;
+    }
+    let from: image::ImageBuffer<image::Rgba<u8>, &[u8]> = image::ImageBuffer::from_raw(pw, ph, p.as_bytes())?;
+    let seen = image::imageops::crop_imm(&from, (pw - cw) / 2, (ph - ch) / 2, cw, ch);
+    let mut out = image::imageops::resize(&*seen, w, h, image::imageops::FilterType::CatmullRom);
+    // Al afinar los bordes, un color puede pasar de su opacidad.
+    for q in out.pixels_mut() {
+        let a = q.0[3];
+        q.0[..3].iter_mut().for_each(|c| *c = (*c).min(a));
+    }
+    Some(Pixels::clone_from_slice(out.as_raw(), w, h))
+}
 pub fn picture(data: &[u8], max: u32) -> Option<Pixels> {
     let mut reader = image::ImageReader::new(std::io::Cursor::new(data)).with_guessed_format().ok()?;
     let mut limits = image::Limits::default();
@@ -418,6 +450,23 @@ mod tests {
         let bytes = std::fs::read(dir.join("app.ico")).unwrap();
         assert_eq!(&bytes[..6], [0, 0, 1, 0, 6, 0]);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn fits_without_blocks() {
+        // Media blanca y media negra: al ampliarla, el borde tiene grises intermedios.
+        let mut p = Pixels::new(4, 2);
+        for (i, q) in p.make_mut_slice().iter_mut().enumerate() {
+            let c = if i % 4 < 2 { 0 } else { 255 };
+            *q = Rgba8Pixel::new(c, c, c, 255);
+        }
+        let big = fit(&p, 40, 10, true).unwrap();
+        assert_eq!((big.width(), big.height()), (40, 10));
+        assert!(big.as_slice().iter().any(|q| (60..200).contains(&q.r)) && big.as_slice().iter().all(|q| q.a == 255));
+        let whole = fit(&p, 40, 10, false).unwrap();
+        assert_eq!((whole.width(), whole.height()), (20, 10));
+        assert!(fit(&p, 4, 2, true).is_none() && fit(&p, 0, 2, true).is_none() && fit(&Pixels::new(0, 0), 5, 5, false).is_none());
+        assert!(fills((3840, 2400), (3440, 1440)) && fills((1920, 1200), (2560, 1440)) && !fills((1920, 1200), (3840, 2160)) && !fills((280, 175), (1366, 768)));
     }
 
     #[test]

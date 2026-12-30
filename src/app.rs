@@ -19,12 +19,14 @@ enum Ask {
     Protect,
     /// Un ajuste que baja la protección del equipo.
     Lower(Arc<crate::privacy::Setting>),
+    /// Una página de la Configuración de Windows y el ajuste que se cambia en ella.
+    Settings(&'static str, Arc<crate::privacy::Setting>),
     /// El Explorador.
     Restart,
     /// Los programas con estos identificadores.
     Update(Vec<String>),
-    /// Los drivers con estos identificadores.
-    Drivers(Vec<String>),
+    /// Los drivers con estos identificadores, y si antes se crea un punto de restauración.
+    Drivers(Vec<String>, bool),
     /// Abrir la página de la versión nueva de Brisa.
     Release,
     /// Abrir Brisa de nuevo desde el Explorador.
@@ -628,7 +630,12 @@ pub fn build(home: PathBuf) -> Result<MainWindow, slint::PlatformError> {
             _ => {}
         }
     }
-    ui.set_version(env!("CARGO_PKG_VERSION").into());
+    // Las versiones de prueba dicen cuál son: `BRISA_TEST=5 cargo build --release`
+    ui.set_version(option_env!("BRISA_TEST").map_or(env!("CARGO_PKG_VERSION").into(), |n| slint::format!("{} prueba {n}", env!("CARGO_PKG_VERSION"))));
+    ui.global::<crate::Pictures>().on_fit(|p, w, h, cover| {
+        let sharp = p.to_rgba8_premultiplied().and_then(|b| crate::art::fit(&b, w.max(0) as u32, h.max(0) as u32, cover));
+        sharp.map_or(p, slint::Image::from_rgba8_premultiplied)
+    });
     ui.set_admin(sys::is_admin());
     let theme = ui.global::<Theme>();
     theme.set_motion(sys::wants_motion());
@@ -723,9 +730,11 @@ pub fn build(home: PathBuf) -> Result<MainWindow, slint::PlatformError> {
             Some(Ask::Clean) if yes => clean(&s),
             Some(Ask::Protect) if yes => privacy::all(&s),
             Some(Ask::Lower(what)) if yes => privacy::lower(&s, what),
+            Some(Ask::Settings(page, what)) if yes => privacy::settings(&s, page, what),
             Some(Ask::Restart) if yes => look::restart(&s),
             Some(Ask::Update(ids)) if yes => updates::install(&s, ids),
-            Some(Ask::Drivers(ids)) if yes => drivers::install(&s, ids),
+            Some(Ask::Drivers(ids, point)) if yes => drivers::install(&s, ids, point),
+            Some(Ask::Drivers(..)) => drivers::forget(&s),
             Some(Ask::Release) if yes => { let _ = sys::shell_open(crate::updates::PAGE, None, windows::core::PCWSTR::null()); }
             Some(Ask::Reopen) if yes => reopen(&s),
             Some(Ask::Uninstall(p)) if yes => uninstall::uninstall(&s, *p),
@@ -774,8 +783,11 @@ pub fn build(home: PathBuf) -> Result<MainWindow, slint::PlatformError> {
     on!(on_update_tabbed, |s, i| drivers::tab(&s, i));
     on!(on_check_drivers, |s| drivers::check(&s));
     on!(on_install_driver, |s, id| drivers::ask(&s, &id));
+    on!(on_stop_driver, |s| drivers::stop(&s));
     on!(on_open_part, |s, i| drivers::page(&s, i));
     on!(on_update_app, |s, id| updates::ask(&s, &id));
+    on!(on_pick_update, |s, id| updates::pick(&s, &id));
+    on!(on_skip_update, |s, id| updates::skip(&s, &id));
     on!(on_stop_updates, |s| updates::stop(&s));
     on!(on_switch_updates_auto, |s| updates::switch_auto(&s));
     on!(on_check_brisa, |s| updates::brisa(&s));

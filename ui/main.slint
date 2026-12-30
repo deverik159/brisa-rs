@@ -1,8 +1,8 @@
-import { Theme, T } from "theme.slint";
+import { Theme, T, Pictures, Sharp } from "theme.slint";
 import { Box, Button, Card, Filter, Glyph, Press, Scroll, SearchBox, Switch, Tank, Title } from "widgets.slint";
 import { Offer, Offers, Sample, Samples } from "gallery.slint";
 import { Palette } from "std-widgets.slint";
-export { Theme, T }
+export { Theme, T, Pictures }
 
 export struct Tile { id: string, name: string, initial: string, icon: image, has-icon: bool, pinned: bool, kind: int, moved: bool }
 export struct Section { title: string, tiles: [Tile] }
@@ -13,9 +13,9 @@ export struct Left { path: string, name: string, reason: string, size: string, d
 export struct Program { id: string, name: string, about: string, size: string, initial: string, icon: image, has-icon: bool, share: float, orphan: bool }
 export struct Starter { id: string, name: string, about: string, initial: string, icon: image, has-icon: bool, on: bool, locked: bool, warn: bool, shield: bool, can-show: bool }
 export struct Setting { id: string, group: string, name: string, about: string, on: bool, shield: bool, warn: bool }
-export struct Fresh { id: string, name: string, about: string, initial: string, icon: image, has-icon: bool, working: bool }
-// Un aparato con su driver. page: su fabricante tiene página de drivers.
-export struct DriverRow { name: string, about: string, warn: bool, page: bool }
+export struct Fresh { id: string, name: string, about: string, initial: string, icon: image, has-icon: bool, working: bool, group: string, pickable: bool, picked: bool, skipped: bool }
+// Un aparato con su driver. page: el botón que lleva a la página de su fabricante, si la tiene.
+export struct DriverRow { name: string, about: string, warn: bool, page: string }
 export struct Gauge { name: string, value: string, about: string, level: float }
 export struct Heat { name: string, value: string, about: string, hot: bool }
 export struct Question { title: string, text: string, warning: string, ok: string, cancel: string }
@@ -83,7 +83,7 @@ component TileView inherits Rectangle {
             clicked => { root.open(); }
         }
     }
-    if root.tile.has-icon: Image {
+    if root.tile.has-icon: Sharp {
         source: root.tile.icon;
         width: 42px; height: 42px; y: press.hover && Theme.motion ? 15px : 18px;
         animate y { duration: 160ms; easing: ease-out; }
@@ -192,7 +192,7 @@ component ProgramView inherits Card {
             Rectangle {
                 width: 34px; height: 34px; border-radius: 9px;
                 background: root.program.has-icon ? transparent : Theme.line;
-                if root.program.has-icon: Image { source: root.program.icon; width: 100%; height: 100%; }
+                if root.program.has-icon: Sharp { source: root.program.icon; width: 100%; height: 100%; }
                 if !root.program.has-icon: Text { text: root.program.initial; color: Theme.text; font-weight: 600; font-size: 16px; }
             }
         }
@@ -246,7 +246,7 @@ component StarterView inherits Card {
                 width: 34px; height: 34px; border-radius: 9px;
                 background: root.item.has-icon ? transparent : Theme.line;
                 opacity: root.item.on ? 1 : 0.55;
-                if root.item.has-icon: Image { source: root.item.icon; width: 100%; height: 100%; }
+                if root.item.has-icon: Sharp { source: root.item.icon; width: 100%; height: 100%; }
                 if !root.item.has-icon: Text { text: root.item.initial; color: Theme.text; font-weight: 600; font-size: 16px; }
             }
         }
@@ -326,16 +326,27 @@ component FreshView inherits Card {
     in property <Fresh> item;
     in property <bool> enabled;
     callback update;
+    callback pick;
+    callback skip;
     height: 62px;
-    border-color: item.working ? Theme.copper : Theme.line;
+    border-color: item.working || item.picked ? Theme.copper : Theme.line;
     HorizontalLayout {
         padding-left: 18px; padding-right: 12px; spacing: 15px;
+        opacity: root.item.skipped ? 0.7 : 1;
+        if root.item.pickable && !root.item.skipped: VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 21px; height: 21px; opacity: root.enabled ? 1 : 0.5;
+                Box { state: root.item.picked ? 1 : 0; }
+                Press { x: -8px; y: -8px; width: 37px; height: 37px; radius: 8px; enabled: root.enabled; label: T.t("Elegir", "Pick") + ": " + root.item.name; accessible-role: checkbox; accessible-checkable: true; accessible-checked: root.item.picked; clicked => { root.pick(); } }
+            }
+        }
         VerticalLayout {
             alignment: center;
             Rectangle {
                 width: 34px; height: 34px; border-radius: 9px;
                 background: root.item.has-icon ? transparent : Theme.line;
-                if root.item.has-icon: Image { source: root.item.icon; width: 100%; height: 100%; }
+                if root.item.has-icon: Sharp { source: root.item.icon; width: 100%; height: 100%; }
                 if !root.item.has-icon: Text { text: root.item.initial; color: Theme.text; font-weight: 600; font-size: 16px; }
             }
         }
@@ -344,7 +355,16 @@ component FreshView inherits Card {
             Text { text: root.item.name; color: Theme.text; font-weight: 600; overflow: elide; }
             Text { text: root.item.about; color: Theme.muted; font-size: 12.5px; overflow: elide; }
         }
-        VerticalLayout {
+        if root.item.pickable: VerticalLayout {
+            alignment: center;
+            Button {
+                height: 36px; enabled: root.enabled;
+                text: root.item.skipped ? T.t("Volver a incluir", "Include again") : T.t("Excluir", "Exclude");
+                label: self.text + ": " + root.item.name;
+                clicked => { root.skip(); }
+            }
+        }
+        if !root.item.skipped: VerticalLayout {
             alignment: center;
             Button {
                 height: 36px; min-width: 124px; enabled: root.enabled;
@@ -367,9 +387,9 @@ component PartView inherits Card {
             Text { text: root.item.name; color: Theme.text; font-weight: 600; overflow: elide; }
             Text { text: root.item.about; color: root.item.warn ? Theme.warn : Theme.muted; font-size: 12.5px; overflow: elide; }
         }
-        if root.item.page: VerticalLayout {
+        if root.item.page != "": VerticalLayout {
             alignment: center;
-            Button { height: 34px; text: T.t("Página del fabricante", "Maker's page"); label: self.text + ": " + root.item.name; clicked => { root.open(); } }
+            Button { height: 34px; text: root.item.page; label: self.text + ": " + root.item.name; clicked => { root.open(); } }
         }
     }
 }
@@ -516,9 +536,13 @@ export component MainWindow inherits Window {
     in property <string> drivers-note;
     in property <bool> seeking;
     in property <bool> fitting;
+    // Se está descargando un driver, y se puede parar.
+    in property <bool> fetching;
 
     in property <[Fresh]> updates;
     in property <string> updates-note;
+    in property <int> updates-ready;
+    in property <int> updates-picked;
     in property <bool> updates-auto;
     in property <bool> checking;
     in property <bool> updating;
@@ -582,6 +606,9 @@ export component MainWindow inherits Window {
     callback update-tabbed(int);
     callback check-drivers();
     callback install-driver(string);
+    callback stop-driver();
+    callback pick-update(string);
+    callback skip-update(string);
     callback open-part(int);
     callback update-app(string);
     callback stop-updates();
@@ -633,7 +660,7 @@ export component MainWindow inherits Window {
                     height: 20px; radius: 5px;
                     label: T.t("Buscar una versión nueva de Brisa. Tienes la ", "Check for a new version of Brisa. You have ") + root.version;
                     clicked => { root.check-brisa(); }
-                    Text { width: 100%; height: 100%; vertical-alignment: center; horizontal-alignment: center; text: "Brisa " + root.version + (root.admin ? T.t(" · administrador", " · administrator") : ""); color: parent.hover ? Theme.copper : Theme.muted; font-size: 12px; }
+                    Text { width: 100%; height: 100%; vertical-alignment: center; horizontal-alignment: center; text: "Brisa " + root.version + (root.admin ? " · admin" : ""); color: parent.hover ? Theme.copper : Theme.muted; font-size: 12px; }
                 }
             }
         }
@@ -993,8 +1020,9 @@ export component MainWindow inherits Window {
                     Title { horizontal-stretch: 1; text: T.t("Actualizar", "Updates"); note: root.update-tab == 0 ? root.updates-note : root.drivers-note; }
                     if root.update-tab == 1: VerticalLayout { alignment: center; Button { text: T.t("Buscar", "Check"); primary: root.driver-offers.length == 0; enabled: !root.seeking && !root.fitting; clicked => { root.check-drivers(); } } }
                     if root.update-tab == 1 && root.driver-offers.length > 1: VerticalLayout { alignment: center; Button { primary: true; text: T.t("Instalar todos", "Install all"); enabled: !root.seeking && !root.fitting; clicked => { root.install-driver(""); } } }
-                    if root.update-tab == 0: VerticalLayout { alignment: center; Button { text: T.t("Buscar", "Check"); primary: root.updates.length == 0; enabled: !root.checking && !root.updating; clicked => { root.check-updates(); } } }
-                    if root.update-tab == 0 && root.updates.length > 1 && !root.updating: VerticalLayout { alignment: center; Button { primary: true; text: T.t("Actualizar todos", "Update all"); enabled: !root.checking; clicked => { root.update-app(""); } } }
+                    if root.update-tab == 1 && root.fetching: VerticalLayout { alignment: center; Button { text: T.t("Parar la descarga", "Stop the download"); clicked => { root.stop-driver(); } } }
+                    if root.update-tab == 0: VerticalLayout { alignment: center; Button { text: T.t("Buscar", "Check"); primary: root.updates-ready == 0; enabled: !root.checking && !root.updating; clicked => { root.check-updates(); } } }
+                    if root.update-tab == 0 && (root.updates-ready > 1 || root.updates-picked > 0) && !root.updating: VerticalLayout { alignment: center; Button { primary: true; text: root.updates-picked > 0 ? T.t("Actualizar seleccionados", "Update selected") + " (" + root.updates-picked + ")" : T.t("Actualizar todos", "Update all"); enabled: !root.checking; clicked => { root.update-app(""); } } }
                     if root.update-tab == 0 && root.updating && root.updating-many: VerticalLayout { alignment: center; Button { text: T.t("Parar después de este", "Stop after this one"); enabled: !root.stopping; clicked => { root.stop-updates(); } } }
                 }
                 HorizontalLayout {
@@ -1020,7 +1048,10 @@ export component MainWindow inherits Window {
                     content: fresh.preferred-height + 28px;
                     fresh := VerticalLayout {
                         alignment: start; spacing: 7px; width: 100%;
-                        for item in root.updates: FreshView { item: item; enabled: !root.updating && !root.checking; update => { root.update-app(item.id); } }
+                        for item in root.updates: VerticalLayout {
+                            if item.group != "": Text { text: item.group; color: Theme.muted; font-weight: 600; font-size: 13px; height: 30px; vertical-alignment: center; }
+                            FreshView { item: item; enabled: !root.updating && !root.checking; update => { root.update-app(item.id); } pick => { root.pick-update(item.id); } skip => { root.skip-update(item.id); } }
+                        }
                     }
                 }
             }

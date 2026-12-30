@@ -3,12 +3,12 @@
 
 use crate::{art, desktop::failure, launch::Icon as Pixels, originals::{hex, write_whole}};
 use regex_lite::Regex;
-use std::{ffi::c_void, fs, path::{Path, PathBuf}, sync::{Mutex, atomic::{AtomicU32, Ordering}}, time::Duration};
+use std::{ffi::c_void, fs, io::{Read, Write}, path::{Path, PathBuf}, sync::{Mutex, atomic::{AtomicU32, Ordering}}, time::Duration};
 use windows::{
     Data::Json::{JsonObject, JsonValueType},
     Win32::{
         Networking::WinHttp::*,
-        Security::Cryptography::{BCRYPT_SHA256_ALG_HANDLE, BCryptHash},
+        Security::Cryptography::{BCRYPT_HASH_HANDLE, BCRYPT_SHA256_ALG_HANDLE, BCryptCreateHash, BCryptDestroyHash, BCryptFinishHash, BCryptHash, BCryptHashData},
     },
     core::{HSTRING, PCWSTR, PWSTR, Result, w},
 };
@@ -50,14 +50,42 @@ pub fn sha256(data: &[u8]) -> [u8; 32] {
     out
 }
 
+/// La huella de algo que no cabe en memoria.
+pub fn sha256_of(from: &mut impl Read) -> Got<[u8; 32]> {
+    struct Hash(BCRYPT_HASH_HANDLE);
+    impl Drop for Hash {
+        fn drop(&mut self) {
+            let _ = unsafe { BCryptDestroyHash(self.0) };
+        }
+    }
+    let bad = |_| Trouble::Unexpected;
+    let mut hash = Hash(BCRYPT_HASH_HANDLE::default());
+    unsafe { BCryptCreateHash(BCRYPT_SHA256_ALG_HANDLE, &mut hash.0, None, None, 0) }.ok().map_err(bad)?;
+    let (mut part, mut out) = (vec![0u8; MB], [0u8; 32]);
+    loop {
+        let n = from.read(&mut part)?;
+        if n == 0 {
+            break;
+        }
+        unsafe { BCryptHashData(hash.0, &part[..n], 0) }.ok().map_err(bad)?;
+    }
+    unsafe { BCryptFinishHash(hash.0, &mut out, 0) }.ok().map_err(bad)?;
+    Ok(out)
+}
+
 // ---------- Descargas ----------
 
 /// Separa una dirección si es de un sitio conocido, por https y sin nada raro.
 fn known(url: &str) -> Option<(&str, &str)> {
+    known_in(url, &HOSTS)
+}
+/// Un sitio que empieza por punto vale para cualquiera de sus servidores.
+pub fn known_in<'a>(url: &'a str, hosts: &[&str]) -> Option<(&'a str, &'a str)> {
     let rest = url.strip_prefix("https://")?;
     let at = rest.find('/').unwrap_or(rest.len());
     let (host, path) = rest.split_at(at);
-    (HOSTS.contains(&host) && path.bytes().all(|b| b.is_ascii_graphic())).then_some((host, if path.is_empty() { "/" } else { path }))
+    let ours = |h: &&str| if h.starts_with('.') { host.strip_suffix(*h).is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')) } else { host == *h };
+    (hosts.iter().any(ours) && path.bytes().all(|b| b.is_ascii_graphic())).then_some((host, if path.is_empty() { "/" } else { path }))
 }
 
 struct Handle(*mut c_void);
@@ -71,11 +99,17 @@ fn handle(h: *mut c_void) -> Got<Handle> {
 }
 
 /// Una petición por https con la red de Windows, que ya conoce el proxy y los certificados del equipo.
-fn once(url: &str, max: usize) -> Got<Vec<u8>> {
+fn once(hosts: &[&str], url: &str, max: usize) -> Got<Vec<u8>> {
+    let mut out = Vec::new();
+    stream(hosts, url, max as u64, |part, _| { out.extend(part); Ok(true) })?;
+    Ok(out)
+}
+/// Entrega lo que llega por partes, con el tamaño total si el sitio lo dice. Devuelve si llegó hasta el final.
+fn stream(hosts: &[&str], url: &str, max: u64, mut take: impl FnMut(&[u8], u64) -> Got<bool>) -> Got<bool> {
     let mut url = url.to_string();
     for _ in 0..5 {
         // Cada redirección se comprueba también.
-        let (host, path) = known(&url).ok_or(Trouble::Unexpected)?;
+        let (host, path) = known_in(&url, hosts).ok_or(Trouble::Unexpected)?;
         let offline = |_| Trouble::Offline;
         unsafe {
             let agent = HSTRING::from(concat!("Brisa/", env!("CARGO_PKG_VERSION"), " (Windows desktop app)"));
@@ -103,17 +137,22 @@ fn once(url: &str, max: usize) -> Got<Vec<u8>> {
                 429 | 503 => return Err(Trouble::Busy(header(WINHTTP_QUERY_RETRY_AFTER).and_then(|s| s.parse().ok()).unwrap_or(5))),
                 n => return Err(Trouble::Status(n)),
             }
-            let (mut out, mut part) = (Vec::new(), vec![0u8; 64 << 10]);
+            let all: u64 = header(WINHTTP_QUERY_CONTENT_LENGTH).and_then(|s| s.parse().ok()).unwrap_or(0);
+            let (mut got, mut part) = (0u64, vec![0u8; 64 << 10]);
             loop {
                 let mut n = 0;
                 WinHttpReadData(request.0, part.as_mut_ptr() as _, part.len() as u32, &mut n).map_err(offline)?;
                 if n == 0 {
-                    return Ok(out);
+                    // Una conexión que se corta también acaba en cero.
+                    return if all != 0 && got != all { Err(Trouble::Offline) } else { Ok(true) };
                 }
-                if out.len() + n as usize > max {
+                got += u64::from(n);
+                if got > max {
                     return Err(Trouble::Unexpected);
                 }
-                out.extend(&part[..n as usize]);
+                if !take(&part[..n as usize], all)? {
+                    return Ok(false);
+                }
             }
         }
     }
@@ -122,7 +161,27 @@ fn once(url: &str, max: usize) -> Got<Vec<u8>> {
 
 /// Respeta la espera que pide el sitio, como mucho tres veces. Si es larga, avisa en vez de esperar.
 pub fn fetch(url: &str, max: usize) -> Got<Vec<u8>> {
-    patient(|| once(url, max), std::thread::sleep)
+    fetch_from(&HOSTS, url, max)
+}
+pub fn fetch_from(hosts: &[&str], url: &str, max: usize) -> Got<Vec<u8>> {
+    patient(|| once(hosts, url, max), std::thread::sleep)
+}
+/// Guarda algo grande mientras llega. `step` recibe lo que va y el total, y devuelve si hay que seguir.
+/// Si se detiene o falla, no deja nada a medias. Devuelve si se guardó entero.
+pub fn save(hosts: &[&str], url: &str, to: &Path, max: u64, mut step: impl FnMut(u64, u64) -> bool) -> Got<bool> {
+    let mut file = std::io::BufWriter::with_capacity(MB, fs::File::create(to)?);
+    let mut got = 0;
+    let done = stream(hosts, url, max, |part, all| {
+        file.write_all(part)?;
+        got += part.len() as u64;
+        Ok(step(got, all))
+    });
+    let done = done.and_then(|whole| { file.flush()?; Ok(whole) });
+    drop(file);
+    if !matches!(done, Ok(true)) {
+        let _ = fs::remove_file(to);
+    }
+    done
 }
 fn patient(mut get: impl FnMut() -> Got<Vec<u8>>, wait: impl Fn(Duration)) -> Got<Vec<u8>> {
     let mut attempt = 0;

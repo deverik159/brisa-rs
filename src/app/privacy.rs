@@ -87,6 +87,18 @@ pub fn load(state: &Shared) {
 pub fn switch(state: &Shared, id: &str) {
     let found = state.borrow().privacy.list.iter().find(|p| p.0.id == id).cloned();
     let Some((s, status)) = found else { return };
+    if let Some(page) = s.open {
+        let mut st = state.borrow_mut();
+        let l = st.lang;
+        let q = Question {
+            title: l.pick("Se cambia en Configuración", "It's changed in Settings").into(),
+            text: if status == Status::On { l.pick("Abre «Elementos de la barra de tareas» y enciende «Widgets».", "Open “Taskbar items” and turn “Widgets” on.") } else { l.pick("Windows protege este ajuste y rechaza a los demás programas, también como administrador. Abre «Elementos de la barra de tareas» y apaga «Widgets».", "Windows protects this setting and refuses other apps, even as administrator. Open “Taskbar items” and turn “Widgets” off.") }.into(),
+            ok: l.pick("Abrir Configuración", "Open Settings").into(),
+            cancel: l.pick("Cancelar", "Cancel").into(),
+            ..Default::default()
+        };
+        return st.ask(q, vec![], Ask::Settings(page, s));
+    }
     if status != Status::On && let Some(warning) = s.warning {
         let mut st = state.borrow_mut();
         let l = st.lang;
@@ -100,6 +112,25 @@ pub fn switch(state: &Shared, id: &str) {
         return st.ask(q, vec![], Ask::Lower(s));
     }
     change(state, vec![s], status != Status::On, false);
+}
+
+/// Abre Configuración y espera unos minutos a que la persona lo cambie, para enseñarlo aquí.
+pub fn settings(state: &Shared, page: &'static str, s: Arc<Setting>) {
+    if crate::originals::sandbox::prefix().is_some() {
+        return;
+    }
+    let (weak, home) = { let s = state.borrow(); (s.ui.clone(), s.home.clone()) };
+    let before = s.status(&store(&home));
+    let _ = sys::shell_open(page, None, windows::core::PCWSTR::null());
+    thread::spawn(move || {
+        for _ in 0..300 {
+            thread::sleep(std::time::Duration::from_secs(1));
+            if s.status(&store(&home)) != before {
+                let _ = weak.upgrade_in_event_loop(|_| with_state(load));
+                return;
+            }
+        }
+    });
 }
 
 /// Con el aviso ya leído y aceptado.

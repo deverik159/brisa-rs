@@ -39,7 +39,7 @@ Dentro de `src/`:
 | `startup.rs`, `privacy.rs`, `perf.rs`, `updates.rs` | Arranque, privacidad, rendimiento y actualizaciones |
 | `look.rs`, `desktop.rs`, `art.rs` | Personalizar, cambios en el escritorio y dibujos propios |
 | `store.rs`, `store.txt`, `store.png`, `photos.txt` | Tienda, su catálogo y las fotos elegidas |
-| `drivers.rs` | Drivers del equipo y los que ofrece Windows Update |
+| `drivers.rs`, `catalog.rs` | Drivers del equipo y los que ofrecen Windows Update y el Catálogo de Microsoft |
 | `shots.rs` | Recorrido automático por las pantallas, solo para desarrollo |
 
 Los comentarios del código y los mensajes de los commits van en español; el README, en inglés con un resumen en español.
@@ -189,7 +189,7 @@ La **0.7.0** está en GitHub, en la rama `feat/optimizar-y-drivers`, **sin unir 
 
 - **Tienda:** fotos ya elegidas para cada tema (`src/photos.txt`), porque el buscador de Wikimedia Commons falla a ratos, y reintento de las miniaturas que no llegan.
 - **Optimizar:** pestaña nueva junto a Privacidad (`src/privacy.rs`), con animaciones, programas en segundo plano, servicios y otros ajustes.
-- **Drivers:** los del equipo y los más nuevos que ofrece Windows Update (`src/drivers.rs` y `src/app/drivers.rs`).
+- **Drivers:** los del equipo y los más nuevos que ofrecen Windows Update y el Catálogo de Microsoft (`src/drivers.rs`, `src/catalog.rs` y `src/app/drivers.rs`).
 
 Falta:
 

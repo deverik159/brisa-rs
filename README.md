@@ -12,8 +12,8 @@
 - **Optimise.** Animations, game recording, things that run in the background and services you may not use, each with what you lose by turning it off. See [what it does and does not do](#what-optimising-does-and-does-not-do).
 - **Personalise.** Wallpapers, pointers, icons and colours. Bring your own sets, and get back what you had with one button.
 - **Store.** Free, openly licensed wallpapers, pointers and icons (complete sets in 11, Mac and minimal styles among them), each downloaded from its author's page with its author and licence shown.
-- **Updates.** New versions of your apps through winget, the Windows package manager. Update one or all of them.
-- **Drivers.** The drivers your PC has, the devices without one, and the newer ones Windows Update offers.
+- **Updates.** New versions of your apps through winget, the Windows package manager. Update one, the ones you tick, or all of them, and exclude those you'd rather leave alone.
+- **Drivers.** The drivers your PC has, the devices without one, and the newer ones that Microsoft offers, for any brand.
 - **Light.** It draws its own window without using the graphics card.
 - **Performance.** Processor, memory, graphics and disk use, with a one-minute chart, plus disk and NVIDIA graphics temperatures. It only reads: no drivers, no fan control, and it stops when you leave the page.
 - **Private.** No accounts, no ads, no telemetry. See [when it uses the internet](#when-brisa-uses-the-internet).
@@ -58,17 +58,29 @@ The code is in [`src/perf.rs`](src/perf.rs).
 - The button only turns on what hardly anyone will miss. The rest says what stops working, and you choose.
 - Services that are not running use nothing, so turning them off will not make a PC faster; it only stops them from starting.
 - Core isolation protects Windows. Turning it off can give a few more frames in some games, so Brisa warns you, asks first and never includes it in the button.
+- Windows protects the widgets setting and refuses any other app, even as administrator. Brisa doesn't get around that: it opens the right page in Settings.
 - It never touches antivirus, updates, the firewall or the administrator prompt, and there is a test for that.
 
 The list is in [`src/privacy.rs`](src/privacy.rs).
 
 ## Where drivers come from
 
-- Only from Windows Update, which checks that each one is for your device. Brisa has no driver server and never downloads them from other sites.
-- Nothing is installed until you confirm, and Windows asks for administrator permission.
-- Graphics drivers usually reach their maker's page first, so Brisa has a button that opens it.
+Only from Microsoft, where manufacturers publish them signed:
 
-The code is in [`src/drivers.rs`](src/drivers.rs).
+- **Windows Update**, including the optional ones it doesn't install by itself.
+- **[Microsoft Update Catalog](https://www.catalog.update.microsoft.com)**, for the devices Windows Update has nothing for. Brisa looks up each device by its hardware ID and only offers a driver if its record names that device, is for your version of Windows and is newer than yours.
+
+Before installing, Brisa always asks. Then:
+
+1. It downloads the driver. You can stop it at any time.
+2. Windows asks for administrator permission.
+3. Windows creates a restore point. If it can't, nothing is installed unless you choose to go on without one.
+4. Brisa asks Microsoft for the file's SHA-256 again and checks it in a folder only administrators can change.
+5. Windows checks the signature and installs it only on devices for which it is better than the current one.
+
+The Catalog can be weeks behind for graphics cards, and some brands publish little there. For the very latest, each graphics card has a button that opens the NVIDIA, AMD or Intel page. Brisa doesn't look those sites up by itself because their terms don't allow it.
+
+The code is in [`src/drivers.rs`](src/drivers.rs) and [`src/catalog.rs`](src/catalog.rs).
 
 ## When Brisa uses the internet
 
@@ -76,7 +88,7 @@ Only when you do one of these:
 
 - Open **Store**: it gets the photos from Wikimedia Commons. Downloading a set gets it from GitHub, and Brisa checks its SHA-256 before saving anything.
 - Press **Check** in Updates, or tick the box to check every time Brisa opens (off by default). winget makes that connection.
-- Press **Check** in Drivers: Windows Update makes that connection.
+- Press **Check** in Drivers: Microsoft gets the hardware IDs of your devices, which say the model, not who you are. Installing one downloads it from Microsoft.
 - Press the version number: it asks GitHub whether there is a newer Brisa. It never downloads or installs it by itself.
 
 ## What personalising does and does not do

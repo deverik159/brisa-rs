@@ -52,6 +52,25 @@ pub fn capture_wallpaper() -> Result<String> {
     }
 }
 
+/// Los píxeles de la pantalla más grande.
+pub fn largest_screen() -> (u32, u32) {
+    const USUAL: (u32, u32) = (1920, 1080);
+    if sandbox::prefix().is_some() {
+        return USUAL;
+    }
+    let read = || -> Result<Vec<(u32, u32)>> {
+        unsafe {
+            let d = wallpapers()?;
+            Ok((0..d.GetMonitorDevicePathCount()?).filter_map(|i| {
+                let m = sys::take(d.GetMonitorDevicePathAt(i).ok()?);
+                let r = d.GetMonitorRECT(&HSTRING::from(m)).ok()?;
+                Some((r.right.abs_diff(r.left), r.bottom.abs_diff(r.top)))
+            }).collect())
+        }
+    };
+    read().ok().and_then(|l| l.into_iter().max_by_key(|(w, h)| w * h)).filter(|s| s.0 > 0).unwrap_or(USUAL)
+}
+
 pub fn set_wallpaper(file: &str) -> Result<()> {
     if pretend(format!("fondo {file}")) {
         return Ok(());

@@ -564,7 +564,29 @@ fn update_steps() -> VecDeque<Step> {
     let mut steps: VecDeque<Step> = VecDeque::new();
     let mut step = |name, wait, act: Act, until: fn(&MainWindow) -> bool| steps.push_back((name, wait, act, Some(Box::new(until))));
     step("versiones", 9000, Box::new(|ui| { ui.invoke_go(8); check(ui.get_updates().row_count() == 0 && !ui.get_checking(), "no busca hasta que se le pide"); ui.invoke_check_updates() }), |ui| !ui.get_checking() && ui.get_updates().row_count() > 0);
-    step("versiones-todas", 400, Box::new(|ui| { check(ui.get_updates().row_count() == 3, "enseña las versiones nuevas"); ui.invoke_update_app("".into()); check(ui.get_asking(), "pregunta antes") }), |_| false);
+    step("versiones-elegir", 400, Box::new(|ui| {
+        check(ui.get_updates().row_count() == 3 && ui.get_updates_ready() == 3 && ui.get_updates_picked() == 0, "enseña las versiones nuevas");
+        ui.invoke_skip_update("Prueba.Editor".into());
+        ui.invoke_pick_update("Prueba.Musica".into());
+        let last = ui.get_updates().row_data(2).unwrap();
+        check(ui.get_updates_ready() == 2 && last.id == "Prueba.Editor" && last.skipped && !last.group.is_empty(), "lo excluido baja a su propia lista");
+        check(ui.get_updates_picked() == 1 && ui.get_updates().iter().any(|u| u.id == "Prueba.Musica" && u.picked), "marca lo elegido");
+    }), |_| false);
+    step("versiones-elegidas", 400, Box::new(|ui| {
+        ui.invoke_update_app("".into());
+        check(ui.get_asking() && ui.get_question_items().row_count() == 1 && ui.get_question().title.contains("Música"), "con algo marcado solo actualiza eso");
+        ui.invoke_answer(false);
+        ui.invoke_pick_update("Prueba.Musica".into());
+        ui.invoke_update_app("".into());
+        check(ui.get_question_items().row_count() == 2 && !ui.get_question_items().iter().any(|t| t.contains("Editor")), "sin nada marcado, todos menos lo excluido");
+        ui.invoke_answer(false);
+        ui.invoke_check_updates();
+    }), |ui| !ui.get_checking());
+    step("versiones-todas", 400, Box::new(|ui| {
+        check(ui.get_updates_ready() == 2, "recuerda lo excluido al buscar otra vez");
+        ui.invoke_skip_update("Prueba.Editor".into());
+        check(ui.get_updates_ready() == 3 && ui.get_updates().iter().all(|u| !u.skipped), "se puede volver a incluir");
+        ui.invoke_update_app("".into()); check(ui.get_asking() && ui.get_question_items().row_count() == 3, "pregunta antes") }), |_| false);
     step("versiones-va", 300, Box::new(|ui| ui.invoke_answer(true)), |_| false);
     step("versiones-fin", 9000, Box::new(|ui| check(ui.get_updating() && ui.get_updates().iter().any(|u| u.working), "dice cuál está actualizando")), |ui| !ui.get_updating() && !ui.get_checking());
     step("", 300, Box::new(|ui| {
@@ -579,10 +601,31 @@ fn update_steps() -> VecDeque<Step> {
     step("drivers-pregunta", 400, Box::new(|ui| {
         check(ui.get_driver_offers().row_count() == 2, "enseña los drivers más nuevos");
         ui.invoke_install_driver("".into());
-        check(ui.get_asking() && ui.get_question_items().row_count() == 2 && !ui.get_question().warning.is_empty(), "avisa y pregunta antes de instalar");
+        check(ui.get_asking() && ui.get_question_items().row_count() == 2 && ui.get_question().text.contains("punto de restauración") && ui.get_question().text.contains("GB") && !ui.get_question().warning.is_empty(), "avisa y pregunta antes de instalar");
     }), |_| false);
-    step("", 9000, Box::new(|ui| { ui.invoke_answer(true); check(ui.get_fitting() && ui.get_driver_offers().iter().all(|o| o.working), "dice cuáles está instalando") }), |ui| !ui.get_fitting() && !ui.get_seeking());
-    step("drivers-fin", 300, Box::new(|ui| check(ui.get_question().title == "Faltó alguno" && ui.get_question().text.contains("Reinicia") && ui.get_driver_offers().row_count() == 1, "cuenta lo que faltó y si hay que reiniciar")), |_| false);
+    step("", 9000, Box::new(|ui| { ui.invoke_answer(true); check(ui.get_fitting() && ui.get_driver_offers().iter().all(|o| o.working), "dice cuáles está instalando") }), |ui| ui.get_fetching());
+    step("drivers-descarga", 700, Box::new(|ui| check(ui.get_fetching(), "deja parar la descarga")), |_| false);
+    step("", 9000, Box::new(|ui| { check(ui.get_drivers_note().contains("GB") || ui.get_drivers_note().contains("MB"), "dice cuánto lleva"); ui.invoke_stop_driver() }), |ui| !ui.get_fitting() && !ui.get_seeking());
+    step("", 9000, Box::new(|ui| {
+        check(ui.get_question().title == "Descarga detenida" && ui.get_driver_offers().row_count() == 2, "si se para, no instala nada");
+        ui.invoke_answer(true);
+        ui.invoke_install_driver("".into());
+        ui.invoke_answer(true);
+    }), |ui| !ui.get_fitting());
+    step("drivers-sin-punto", 400, Box::new(|ui| check(ui.get_asking() && ui.get_question().ok == "Instalar sin él" && ui.get_driver_offers().row_count() == 2, "sin punto de restauración, pregunta antes de seguir")), |_| false);
+    step("", 9000, Box::new(|ui| ui.invoke_answer(false)), |_| true);
+    step("", 9000, Box::new(|ui| {
+        check(!ui.get_fitting() && !ui.get_asking(), "decir que no lo deja todo como está");
+        ui.invoke_install_driver(ui.get_driver_offers().row_data(0).unwrap().id);
+        ui.invoke_answer(true);
+    }), |ui| !ui.get_fitting() && !ui.get_seeking());
+    step("", 9000, Box::new(|ui| {
+        check(ui.get_question().title == "Drivers instalados" && ui.get_question().text.contains("Reinicia") && ui.get_driver_offers().row_count() == 1, "instala el elegido y pide reiniciar");
+        ui.invoke_answer(true);
+        ui.invoke_install_driver("".into());
+        ui.invoke_answer(true);
+    }), |ui| !ui.get_fitting() && !ui.get_seeking());
+    step("drivers-fin", 300, Box::new(|ui| check(ui.get_question().title == "Faltó alguno" && ui.get_driver_offers().row_count() == 1, "cuenta lo que faltó")), |_| false);
     step("drivers-ingles", 500, Box::new(|ui| {
         ui.invoke_answer(true);
         ui.invoke_switch_language();
@@ -635,7 +678,12 @@ fn privacy_steps(home: PathBuf) -> VecDeque<Step> {
         ui.invoke_switch_language();
         check(ui.get_protections().row_count() == 7 && on(ui) == 0 && ui.get_can_protect(), "la otra pestaña trae los ajustes de optimización");
     }), |_| false);
+    step("optimizar-widgets", 400, Box::new(|ui| {
+        ui.invoke_switch_protection("widgets".into());
+        check(ui.get_asking() && ui.get_question().ok == "Abrir Configuración" && !ui.get_protecting(), "los widgets se cambian en Configuración, sin error");
+    }), |_| false);
     step("", 5000, Box::new(|ui| {
+        ui.invoke_answer(false);
         ui.invoke_protect_all();
         check(ui.get_asking() && ui.get_question_items().row_count() == 4 && !ui.get_question_items().iter().any(|t| t.contains("núcleo")), "lo recomendado no baja la protección");
         ui.invoke_answer(true);

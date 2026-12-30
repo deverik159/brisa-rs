@@ -119,9 +119,25 @@ pub fn colours_changed(store: &Originals) -> bool {
 const WALLPAPER: &str = "wallpaper|all";
 const FILE: &str = "file";
 
+/// Las fotos que trae Windows. Entre ellas guarda alguna miniatura, que a pantalla completa se vería pixelada.
+/// En algunos equipos las grandes van aparte, en «4K», con su tamaño en el nombre: «img0_3840x2160».
+fn windows_photos(web: &Path, screen: (u32, u32)) -> Vec<PathBuf> {
+    let good = |f: &PathBuf| art::size(f).is_some_and(|s| art::fills(s, screen));
+    folders(&web.join("Wallpaper")).iter().flat_map(|dir| {
+        let large = files(&web.join(r"4K\Wallpaper").join(dir.file_name().unwrap_or_default()), &["jpg"]);
+        files(dir, &["jpg"]).into_iter().filter_map(move |f| {
+            if good(&f) {
+                return Some(f);
+            }
+            let name = format!("{}_", stem(&f));
+            large.iter().filter(|l| stem(l).starts_with(&name) && good(l)).max_by_key(|l| art::size(l).map(|s| s.0)).cloned()
+        }).take(4)
+    }).collect()
+}
+
 pub fn wallpapers(home: &Path, mut each: impl FnMut(Look)) {
     for s in &art::SCENES {
-        let previews = art::wallpaper(s, 340, 191).into_iter().collect();
+        let previews = art::wallpaper(s, 640, 360).into_iter().collect();
         each(Look { id: format!("scene:{}", s.id), name: named(s.name), files: BTreeMap::new(), tint: None, previews });
     }
     let mut photos: Vec<(PathBuf, (String, String))> = files(&store::photos_dir(home), &["jpg"]).into_iter().map(|f| {
@@ -131,15 +147,13 @@ pub fn wallpapers(home: &Path, mut each: impl FnMut(Look)) {
         (f, same(&name))
     }).collect();
     if sandbox::prefix().is_none() {
-        for dir in folders(&sys::folders().windows.join(r"Web\Wallpaper")) {
-            photos.extend(files(&dir, &["jpg"]).into_iter().take(4).map(|f| (f, same("Windows"))));
-        }
+        photos.extend(windows_photos(&sys::folders().windows.join("Web"), desktop::largest_screen()).into_iter().map(|f| (f, same("Windows"))));
     }
     photos.truncate(40);
     // Las fotos son grandes: se reducen varias a la vez y se entregan en orden.
     for group in photos.chunks(4) {
         let small: Vec<_> = std::thread::scope(|t| {
-            let all: Vec<_> = group.iter().map(|(f, _)| t.spawn(move || fs::read(f).ok().and_then(|d| art::picture(&d, 340)))).collect();
+            let all: Vec<_> = group.iter().map(|(f, _)| t.spawn(move || fs::read(f).ok().and_then(|d| art::picture(&d, 640)))).collect();
             all.into_iter().map(|t| t.join().ok().flatten()).collect()
         });
         for ((f, name), small) in group.iter().zip(small) {
@@ -947,6 +961,29 @@ mod tests {
         restore_colours(&mut o).unwrap();
         assert_eq!(colours(), (false, true));
         fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn no_thumbnails_as_wallpapers() {
+        let dir = home("miniaturas");
+        let (uno, large) = (dir.join("Wallpaper").join("Uno"), dir.join(r"4K\Wallpaper\Uno"));
+        fs::create_dir_all(&uno).unwrap();
+        fs::create_dir_all(&large).unwrap();
+        for (name, w, h) in [("a-pequeña", 280, 175), ("b-grande", 1920, 1080), ("c-estrecha", 1920, 400)] {
+            art::save_png(&Pixels::new(w, h), &uno.join(format!("{name}.jpg"))).unwrap();
+        }
+        fs::write(uno.join("rota.jpg"), "x").unwrap();
+        assert_eq!(windows_photos(&dir, (1920, 1080)), [uno.join("b-grande.jpg")]);
+        for (w, h) in [(1366, 768), (3840, 2160)] {
+            art::save_png(&Pixels::new(w, h), &large.join(format!("b-grande_{w}x{h}.jpg"))).unwrap();
+        }
+        assert_eq!(windows_photos(&dir, (3840, 2160)), [large.join("b-grande_3840x2160.jpg")], "en una pantalla 4K, la de 4K");
+        fs::remove_dir_all(dir).unwrap();
+        // Las de este Windows, de verdad.
+        for f in windows_photos(&sys::folders().windows.join("Web"), (1920, 1080)) {
+            println!("fondo de Windows: {}", f.display());
+            assert!(!f.ends_with(r"Spotlight\img50.jpg"));
+        }
     }
 
     /// Solo lee el escritorio de verdad.

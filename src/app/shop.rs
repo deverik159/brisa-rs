@@ -24,7 +24,7 @@ pub struct Shop {
     pub note: Option<&'static str>,
 }
 
-fn explain(l: Lang, t: &Trouble) -> String {
+pub fn explain(l: Lang, t: &Trouble) -> String {
     match t {
         Trouble::Busy(s) if *s > 60 => format!("{} {} {}.", l.pick("Ese sitio limita cuántas descargas se hacen seguidas. Prueba en", "That site limits downloads in a row. Try again in"), s.div_ceil(60), l.pick("minutos", "minutes")),
         Trouble::Busy(_) => l.pick("Ese sitio está ocupado ahora mismo. Prueba en un momento.", "That site is busy right now. Try again in a moment.").into(),

@@ -90,6 +90,8 @@ pub struct Setting {
     pub advised: bool,
     /// Baja la protección del equipo: se explica y se pregunta antes.
     pub warning: Option<Two>,
+    /// Windows no deja que otro programa lo cambie: se abre esta página de su Configuración y aquí solo se mira.
+    pub open: Option<&'static str>,
     pub actions: Vec<Action>,
 }
 
@@ -379,7 +381,8 @@ pub fn catalogue() -> Vec<Setting> {
     for s in &mut list {
         s.actions.retain(Action::exists);
     }
-    list.retain(|s| !s.actions.is_empty());
+    // Windows 10 no tiene este panel de widgets.
+    list.retain(|s| !s.actions.is_empty() && (s.id != "widgets" || sys::build() >= 22000));
     list
 }
 
@@ -392,7 +395,7 @@ fn lighter() -> Vec<Setting> {
     const SERVICES: Two = ("Servicios que quizá no usas", "Services you may not use");
     const LESS: Two = ("Baja la protección", "Lowers protection");
     let reg = |hive, path: &str, name: &str, value| Action::Registry(spot(hive, path, name), value);
-    let new = |id, group, shared, advised, title, about, actions| Setting { id, title, about, page: Page::Speed, group, shared, advised, warning: None, actions };
+    let new = |id, group, shared, advised, title, about, actions| Setting { id, title, about, page: Page::Speed, group, shared, advised, warning: None, open: None, actions };
     let service = |id, advised, title, about, names: &[(&'static str, &'static str)]| new(id, SERVICES, true, advised, title, about, names.iter().map(|n| Action::Service(n.0, n.1)).collect());
     vec![
         new("effects", LOOK, false, true, ("Quitar las animaciones", "Turn off animations"),
@@ -410,9 +413,13 @@ fn lighter() -> Vec<Setting> {
         new("delivery", BACK, true, true, ("No compartir actualizaciones", "Don't share updates"),
             ("Tu equipo no envía a otros las actualizaciones que ya descargó.", "Your PC doesn't send others the updates it has already downloaded."),
             vec![reg(Machine, r"SOFTWARE\Policies\Microsoft\Windows\DeliveryOptimization", "DODownloadMode", 0)]),
-        new("widgets", BACK, true, false, ("Quitar los widgets y las noticias", "Remove widgets and news"),
-            ("Quita el panel de widgets, con el tiempo y las noticias, y lo que deja abierto.", "Removes the widgets board, with weather and news, and what it leaves running."),
-            vec![reg(Machine, r"SOFTWARE\Policies\Microsoft\Dsh", "AllowNewsAndInterests", 0)]),
+        // El protector de Windows (UCPD) rechaza este cambio a cualquier programa, aunque sea administrador.
+        Setting {
+            open: Some("ms-settings:taskbar"),
+            ..new("widgets", BACK, false, false, ("Quitar los widgets y las noticias", "Remove widgets and news"),
+                ("Se apagan en Configuración: Windows no deja que lo haga otro programa. Brisa te lleva.", "They're turned off in Settings: Windows doesn't let other apps do it. Brisa takes you there."),
+                vec![reg(User, r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced", "TaskbarDa", 0)])
+        },
         new("background", BACK, true, false, ("Parar las aplicaciones de la Store cerradas", "Stop closed Store apps"),
             ("No funcionan mientras están cerradas. Correo, alarmas o chats pueden no avisarte.", "They don't run while closed. Mail, alarms or chats may not notify you."),
             vec![reg(Machine, r"SOFTWARE\Policies\Microsoft\Windows\AppPrivacy", "LetAppsRunInBackground", 2)]),
@@ -447,7 +454,7 @@ fn private() -> Vec<Setting> {
     let cv = |path: &str, name: &str, value| reg(User, format!(r"{CV}\{path}"), name, value);
     let user = |path: &str, name: &str, value| reg(User, format!(r"Software\Microsoft\{path}"), name, value);
     let policy = |path: &str, name: &str, value| reg(Machine, format!(r"{POLICY}\{path}"), name, value);
-    let new = |id, title, about, actions, shared| Setting { id, title, about, page: Page::Privacy, group: if shared { ("Todo el equipo", "The whole PC") } else { ("Tu cuenta", "Your account") }, shared, advised: true, warning: None, actions };
+    let new = |id, title, about, actions, shared| Setting { id, title, about, page: Page::Privacy, group: if shared { ("Todo el equipo", "The whole PC") } else { ("Tu cuenta", "Your account") }, shared, advised: true, warning: None, open: None, actions };
     let own = |id, title, about, actions| new(id, title, about, actions, false);
     let all = |id, title, about, actions| new(id, title, about, actions, true);
     vec![
@@ -524,6 +531,7 @@ mod tests {
         assert_eq!((on(Page::Privacy), on(Page::Speed)), (14, 7), "sin servicios, tareas ni efectos");
         // Lo que baja la protección avisa siempre y nunca va en el botón de activar todos.
         assert!(all.iter().filter(|s| s.warning.is_some()).map(|s| (s.id, s.advised, s.shared)).eq([("integrity", false, true)]));
+        assert!(all.iter().filter(|s| s.open.is_some()).all(|s| !s.advised && !s.shared), "lo que se cambia en Configuración no lo intenta Brisa");
         let mut keys: Vec<_> = all.iter().flat_map(|s| s.actions.iter().map(Action::key)).collect();
         keys.sort();
         keys.dedup();
@@ -557,7 +565,7 @@ mod tests {
         let good = spot(Hive::User, "Bien", "x");
         // Una ruta demasiado larga para el registro: falla siempre.
         let bad = spot(Hive::User, "y".repeat(300), "x");
-        let s = Setting { id: "prueba", title: ("", ""), about: ("", ""), page: Page::Speed, group: ("", ""), shared: false, advised: false, warning: None, actions: vec![Action::Registry(good.clone(), 1), Action::Registry(bad, 1)] };
+        let s = Setting { id: "prueba", title: ("", ""), about: ("", ""), page: Page::Speed, group: ("", ""), shared: false, advised: false, warning: None, open: None, actions: vec![Action::Registry(good.clone(), 1), Action::Registry(bad, 1)] };
         assert!(s.apply().is_err());
         assert_eq!(good.capture().unwrap(), "absent");
     }

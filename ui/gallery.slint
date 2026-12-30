@@ -1,4 +1,4 @@
-import { Theme, T } from "theme.slint";
+import { Theme, T, Sharp } from "theme.slint";
 import { Card, Glyph, Press } from "widgets.slint";
 
 // Un fondo, un juego de punteros o uno de iconos.
@@ -13,10 +13,10 @@ component Picture inherits Rectangle {
     clip: true;
     // Mientras llega la foto, o si no llega.
     if root.photo && root.images.length == 0: Glyph { width: 100%; height: 100%; text: "\u{e8b9}"; color: Theme.muted; font-size: 26px; opacity: 0.5; }
-    if root.photo && root.images.length > 0: Image { source: root.images[0]; width: 100%; height: 100%; image-fit: cover; }
+    if root.photo && root.images.length > 0: Sharp { source: root.images[0]; width: 100%; height: 100%; cover: true; }
     if !root.photo: HorizontalLayout {
         alignment: center; spacing: 16px;
-        for picture in root.images: VerticalLayout { alignment: center; Image { source: picture; width: 46px; height: 46px; image-fit: contain; } }
+        for picture in root.images: VerticalLayout { alignment: center; Sharp { source: picture; width: 46px; height: 46px; } }
     }
 }
 
@@ -51,7 +51,7 @@ export component Samples inherits Rectangle {
     callback chosen(string);
     property <length> gap: 12px;
     property <int> columns: max(2, floor((root.width + gap) / (194px + gap)));
-    property <length> side: (root.width - gap * (columns - 1)) / columns;
+    property <length> side: floor((root.width - gap * (columns - 1)) / columns / 1phx) * 1phx;
     property <length> tall: photo ? side * 0.5625 + 40px : 124px;
     height: ceil(items.length / columns) * (tall + gap);
     for item[i] in root.items: SampleView {
@@ -70,7 +70,7 @@ component OfferView inherits Card {
     callback page;
     clip: true;
     if root.photo: Picture { x: 1px; y: 1px; width: parent.width - 2px; height: parent.height - 101px; photo: true; images: root.item.has-preview ? [root.item.preview] : []; }
-    if !root.photo && root.item.has-preview: Image { y: 14px; source: root.item.preview; }
+    if !root.photo && root.item.has-preview: Sharp { y: 14px; source: root.item.preview; width: root.item.preview.width * 1px; height: root.item.preview.height * 1px; }
     Text { x: 16px; y: parent.height - 94px; width: parent.width - 32px; text: root.item.name; color: Theme.text; font-weight: 600; overflow: elide; }
     author := Press {
         x: 16px; y: parent.height - 73px; width: min(credit.preferred-width, parent.width - 32px); height: 18px; radius: 4px;
@@ -100,7 +100,7 @@ export component Offers inherits Rectangle {
     callback page(string);
     property <length> gap: 12px;
     property <int> columns: max(2, floor((root.width + gap) / (236px + gap)));
-    property <length> side: (root.width - gap * (columns - 1)) / columns;
+    property <length> side: floor((root.width - gap * (columns - 1)) / columns / 1phx) * 1phx;
     property <length> tall: photo ? side * 0.5625 + 104px : 188px;
     height: ceil(items.length / columns) * (tall + gap);
     for item[i] in root.items: OfferView {

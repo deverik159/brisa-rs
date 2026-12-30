@@ -97,6 +97,22 @@ pub fn desktops() -> Vec<PathBuf> {
     [&FOLDERID_Desktop, &FOLDERID_PublicDesktop].into_iter().filter_map(known).collect()
 }
 
+/// El número de compilación de Windows: 22000 o más es Windows 11.
+pub fn build() -> u32 {
+    windows_registry::LOCAL_MACHINE.open(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion").and_then(|k| k.get_string("CurrentBuildNumber")).ok().and_then(|n| n.parse().ok()).unwrap_or(0)
+}
+
+/// «25H2», por ejemplo; vacío en los Windows 10 más antiguos.
+pub fn version() -> String {
+    windows_registry::LOCAL_MACHINE.open(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion").and_then(|k| k.get_string("DisplayVersion")).unwrap_or_default()
+}
+/// La del equipo, aunque Brisa corra emulada.
+pub fn architecture() -> &'static str {
+    let mut info = windows::Win32::System::SystemInformation::SYSTEM_INFO::default();
+    unsafe { windows::Win32::System::SystemInformation::GetNativeSystemInfo(&mut info) };
+    if unsafe { info.Anonymous.Anonymous.wProcessorArchitecture } == windows::Win32::System::SystemInformation::PROCESSOR_ARCHITECTURE_ARM64 { "ARM64" } else { "AMD64" }
+}
+
 pub fn is_admin() -> bool {
     static A: OnceLock<bool> = OnceLock::new();
     *A.get_or_init(|| unsafe { IsUserAnAdmin() }.as_bool())

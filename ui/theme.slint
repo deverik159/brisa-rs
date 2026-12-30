@@ -25,3 +25,16 @@ export global T {
         return root.en ? english : es;
     }
 }
+
+// El motor de dibujo no suaviza las imágenes al cambiarlas de tamaño: Rust las da ya con los píxeles justos.
+export global Pictures { pure callback fit(picture: image, width: int, height: int, cover: bool) -> image; }
+
+export component Sharp inherits Rectangle {
+    in property <image> source;
+    // Llena todo el hueco y recorta lo que sobra.
+    in property <bool> cover;
+    Image {
+        width: 100%; height: 100%; image-fit: contain;
+        source: Pictures.fit(root.source, round(root.width / 1phx), round(root.height / 1phx), root.cover);
+    }
+}

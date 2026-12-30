@@ -14,9 +14,22 @@ pub struct Updates {
     now: Option<String>,
     stop: Arc<AtomicBool>,
     pub auto: bool,
+    /// Los marcados para actualizar juntos.
+    picked: Vec<String>,
+    /// Los que la persona no quiere actualizar.
+    skipped: Vec<String>,
+}
+impl Updates {
+    fn ready(&self) -> impl Iterator<Item = &Update> {
+        self.list.iter().filter(|x| !self.skipped.contains(&x.id))
+    }
+    fn chosen(&self) -> impl Iterator<Item = &Update> {
+        self.ready().filter(|x| self.picked.contains(&x.id))
+    }
 }
 
 const AUTO: &str = "check-updates.txt";
+const SKIP: &str = "skip-updates.txt";
 
 fn explain(l: Lang, t: &Trouble) -> String {
     match t {
@@ -28,7 +41,11 @@ fn explain(l: Lang, t: &Trouble) -> String {
 impl State {
     pub fn show_updates(&self) {
         let (ui, l, u) = (self.ui(), self.lang, &self.updates);
-        let rows = u.list.iter().map(|x| {
+        let (ready, picked) = (u.ready().count(), u.chosen().count());
+        let mut first = true;
+        let rows = u.ready().chain(u.list.iter().filter(|x| u.skipped.contains(&x.id))).map(|x| {
+            let skipped = u.skipped.contains(&x.id);
+            let group = if skipped && std::mem::take(&mut first) { l.pick("Excluidos: Brisa no los actualiza", "Excluded: Brisa doesn't update them") } else { "" };
             let name = fold(&x.name);
             let icon = self.apps.iter().position(|a| a.folded == name).and_then(|i| self.icons[i].clone());
             Fresh {
@@ -39,9 +56,15 @@ impl State {
                 has_icon: icon.is_some(),
                 icon: icon.unwrap_or_default(),
                 working: u.now.as_ref() == Some(&x.id),
+                group: group.into(),
+                pickable: true,
+                picked: !skipped && u.picked.contains(&x.id),
+                skipped,
             }
         });
         put!(ui, get_updates, set_updates, rows.collect());
+        ui.set_updates_ready(ready as i32);
+        ui.set_updates_picked(picked as i32);
         ui.set_updates_auto(u.auto);
         ui.set_updates_note(if ui.get_checking() {
             l.pick("Preguntando a winget por versiones nuevas. Esto usa internet…", "Asking winget for new versions. This uses the internet…").into()
@@ -53,15 +76,17 @@ impl State {
             l.pick("Busca versiones nuevas de tus programas con winget, el gestor de Windows.", "Look for new versions of your apps with winget, the Windows package manager.").into()
         } else if u.list.is_empty() {
             l.pick("Todo lo que winget reconoce está al día.", "Everything winget knows about is up to date.").into()
+        } else if ready == 0 {
+            l.pick("Solo hay versiones nuevas de lo que excluiste.", "Only the apps you excluded have new versions.").into()
         } else {
-            format!("{} {}.", l.count(u.list.len() as u64, APPS.0, APPS.1), if u.list.len() == 1 { l.pick("tiene una versión nueva", "has a new version") } else { l.pick("tienen una versión nueva", "have a new version") }).into()
+            format!("{} {}.", l.count(ready as u64, APPS.0, APPS.1), if ready == 1 { l.pick("tiene una versión nueva", "has a new version") } else { l.pick("tienen una versión nueva", "have a new version") }).into()
         });
     }
 }
 
 /// Lee si la persona quiere que se busque al abrir Brisa.
 pub fn start(state: &Shared) {
-    let auto = { let mut s = state.borrow_mut(); let auto = s.home.join(AUTO).is_file(); s.updates.auto = auto; s.show_updates(); auto };
+    let auto = { let mut s = state.borrow_mut(); let auto = s.home.join(AUTO).is_file(); s.updates.auto = auto; s.updates.skipped = s.lines(SKIP); s.show_updates(); auto };
     if auto {
         check(state);
     }
@@ -71,6 +96,29 @@ pub fn switch_auto(state: &Shared) {
     s.updates.auto = !s.updates.auto;
     if s.updates.auto { s.save(AUTO, vec!["1".into()]) } else { let _ = fs::remove_file(s.home.join(AUTO)); }
     s.show_updates();
+}
+
+pub fn pick(state: &Shared, id: &str) {
+    let mut s = state.borrow_mut();
+    if s.ui().get_updating() {
+        return;
+    }
+    toggle(&mut s.updates.picked, id);
+    s.show_updates();
+}
+/// Excluye un programa o lo vuelve a incluir. Se recuerda para las próximas veces.
+pub fn skip(state: &Shared, id: &str) {
+    let mut s = state.borrow_mut();
+    if s.ui().get_updating() || !s.updates.list.iter().any(|x| x.id == id) {
+        return;
+    }
+    toggle(&mut s.updates.skipped, id);
+    s.updates.picked.retain(|x| x != id);
+    s.save(SKIP, s.updates.skipped.clone());
+    s.show_updates();
+}
+fn toggle(list: &mut Vec<String>, id: &str) {
+    if let Some(i) = list.iter().position(|x| x == id) { list.remove(i); } else { list.push(id.into()) }
 }
 
 pub fn check(state: &Shared) {
@@ -98,11 +146,11 @@ pub fn check(state: &Shared) {
     });
 }
 
-/// Con un identificador vacío, todos.
+/// Con un identificador vacío, los marcados; si no hay ninguno, todos menos los excluidos.
 pub fn ask(state: &Shared, id: &str) {
     let mut s = state.borrow_mut();
     let (l, ui) = (s.lang, s.ui());
-    let chosen: Vec<Update> = s.updates.list.iter().filter(|x| id.is_empty() || x.id == id).cloned().collect();
+    let chosen: Vec<Update> = if !id.is_empty() { s.updates.list.iter().filter(|x| x.id == id).cloned().collect() } else if s.updates.chosen().next().is_some() { s.updates.chosen().cloned().collect() } else { s.updates.ready().cloned().collect() };
     if chosen.is_empty() || ui.get_checking() || ui.get_updating() {
         return;
     }
@@ -153,6 +201,7 @@ pub fn install(state: &Shared, ids: Vec<String>) {
             {
                 let mut s = state.borrow_mut();
                 s.updates.now = None;
+                s.updates.picked.clear();
                 let l = s.lang;
                 let title = if done == 0 { l.pick("No se actualizó ningún programa", "No app was updated").to_string() } else { l.count(done as u64, ("programa actualizado", "app updated"), ("programas actualizados", "apps updated")) };
                 let mut text = if !failed.is_empty() { l.pick("No se pudo con:", "These couldn't be updated:") } else if halted { l.pick("Se detuvo antes de terminar la lista.", "It stopped before the end of the list.") } else { l.pick("Todo salió bien.", "Everything went well.") }.to_string();
