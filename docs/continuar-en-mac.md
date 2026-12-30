@@ -181,35 +181,22 @@ Brisa avisa de versiones nuevas mirando la última publicada; ni los borradores 
 - **La ventana se dibuja sin tarjeta gráfica** (`renderer-software` en `Cargo.toml`). No lo cambies: con OpenGL se quedaba en blanco en algunos equipos.
 - **Las pruebas no tocan los ajustes reales**: usan la rama inventada `sandbox` de `src/originals.rs`.
 
-## Qué hay a medias
+## Cómo está el proyecto
 
-Situación del 29 de diciembre de 2026. La última versión publicada es la **0.6.1**, que coincide con `main`.
+Situación del 30 de diciembre de 2026. La última versión es la **0.7.0** y su código está en `main`. Añadió la pestaña Optimizar (`src/privacy.rs`), los drivers de Windows Update y del Catálogo de Microsoft (`src/drivers.rs`, `src/catalog.rs` y `src/app/drivers.rs`) y las fotos ya elegidas de la Tienda (`src/photos.txt`).
 
-La **0.7.0** está en GitHub, en la rama `feat/optimizar-y-drivers`, **sin unir a `main` y sin publicar**. Incluye:
+Lo que conviene saber de ella:
 
-- **Tienda:** fotos ya elegidas para cada tema (`src/photos.txt`), porque el buscador de Wikimedia Commons falla a ratos, y reintento de las miniaturas que no llegan.
-- **Optimizar:** pestaña nueva junto a Privacidad (`src/privacy.rs`), con animaciones, programas en segundo plano, servicios y otros ajustes.
-- **Drivers:** los del equipo y los más nuevos que ofrecen Windows Update y el Catálogo de Microsoft (`src/drivers.rs`, `src/catalog.rs` y `src/app/drivers.rs`).
+- **Los drivers salen solo de Microsoft.** Las condiciones de NVIDIA e Intel no permiten consultas automáticas, y AMD no deja descargar sin pasar por su página.
+- **Las imágenes de la ventana pasan por `Sharp`** (`ui/theme.slint`): el motor de dibujo no las suaviza y se verían pixeladas.
+- **Las versiones de prueba** se compilan con `BRISA_TEST=n`, para que la ventana diga cuál es.
 
-Falta:
-
-- Probar de verdad la instalación de un driver y el apagado de servicios.
-- Que los amigos prueben la 0.7.0 y cuenten qué falla.
-- Abrir la pull request para que GitHub la compruebe, unirla a `main` y, solo entonces, publicar.
-
-Para continuar con ella después de clonar:
-
-```sh
-git fetch
-git switch feat/optimizar-y-drivers
-```
-
-Si la rama ya no existe, mira si `main` tiene `src/drivers.rs`: entonces el trabajo ya está unido.
+Sin probar de verdad: apagar servicios, apagar el aislamiento del núcleo e instalar un driver de tarjeta gráfica. El de una tarjeta wifi sí se instaló bien.
 
 ## Para una sesión nueva de Claude Code
 
 1. Lee esta guía, el `README.md` y `Cargo.toml`. La memoria de las sesiones del PC no viaja con el repositorio: lo que haga falta recordar debe estar aquí.
-2. Comprueba con `git status`, `git log` y los comandos de arriba en qué punto está la 0.7.0. Si no la encuentras, dilo y no la rehagas desde cero.
+2. Comprueba con `git status`, `git log` y los comandos de arriba en qué punto está todo. Si falta algo que esta guía menciona, dilo y no lo rehagas desde cero.
 3. Prueba `cargo check` para Windows y corrige en esta guía lo que figura como sin comprobar.
 4. No digas que algo funciona porque compila. Si nadie lo ha abierto en Windows, dilo.
 5. Habla en español y pregunta antes de subir, publicar o responder a alguien.
