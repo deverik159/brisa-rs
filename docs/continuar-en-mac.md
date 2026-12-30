@@ -5,7 +5,7 @@ Guía para retomar el desarrollo en una Mac, tanto para una persona como para un
 ## Lo primero que hay que saber
 
 - **Brisa solo funciona en Windows.** En la Mac se edita y se revisa el código; para abrirla o pasar sus pruebas hace falta Windows.
-- **La Mac solo recibe lo que está en GitHub.** Si algo quedó sin subir en el PC, no aparecerá al clonar. Mira [Qué hay a medias](#qué-hay-a-medias).
+- **La Mac solo recibe lo que está en GitHub.** Si algo quedó sin subir en el PC, no aparecerá al clonar. Mira [Cómo está el proyecto](#cómo-está-el-proyecto).
 - **El repositorio es público.** Todo lo que se sube lo puede ver cualquiera: ni correos, ni nombres reales, ni rutas personales.
 - **No se sube, publica ni envía nada sin que la persona responsable del proyecto lo pida.**
 
@@ -200,4 +200,4 @@ Sin probar de verdad: apagar servicios, apagar el aislamiento del núcleo e inst
 3. Prueba `cargo check` para Windows y corrige en esta guía lo que figura como sin comprobar.
 4. No digas que algo funciona porque compila. Si nadie lo ha abierto en Windows, dilo.
 5. Habla en español y pregunta antes de subir, publicar o responder a alguien.
-6. Al terminar, actualiza [Qué hay a medias](#qué-hay-a-medias).
+6. Al terminar, actualiza [Cómo está el proyecto](#cómo-está-el-proyecto).
